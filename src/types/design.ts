@@ -81,6 +81,23 @@ export interface ConstraintsConfig {
   vertical: VerticalConstraint;
 }
 
+export type DesignTokenType = 'color' | 'number';
+
+export interface DesignToken {
+  id: string;
+  name: string;
+  type: DesignTokenType;
+  value: string | number;
+}
+
+export interface NodeTokenBindings {
+  fill?: string;
+  stroke?: string;
+  cornerRadius?: string;
+  fontSize?: string;
+  gap?: string;
+}
+
 export interface NodeShadow {
   enabled: boolean;
   x: number;
@@ -145,6 +162,20 @@ export interface DesignNode {
   layoutAbsolute?: boolean;
   /** Pinning & scaling behavior when parent Frame is resized */
   constraints?: ConstraintsConfig;
+
+  /** Components, Variants & Instances */
+  isComponent?: boolean;
+  componentSetId?: string;
+  variantName?: string;
+  /** On an Instance: ID of the Main Component */
+  componentId?: string;
+  /** On a child inside an Instance: ID of the corresponding child in the Main Component */
+  sourceChildId?: string;
+  /** Property names locally overridden on an Instance (or its children) */
+  overrides?: string[];
+
+  /** Design Token bindings */
+  tokenBindings?: NodeTokenBindings;
 }
 
 export interface DesignDocument {
@@ -154,6 +185,8 @@ export interface DesignDocument {
   /** Child node IDs per container (frame/group) in z-order */
   childrenById: Record<string, string[]>;
   backgroundColor: string;
+  /** Reusable Design Tokens (Color & Number variables) */
+  tokens?: DesignToken[];
 }
 
 export interface BoundingBox {
@@ -214,5 +247,6 @@ export function createEmptyDesignDocument(): DesignDocument {
     rootIds: [],
     childrenById: {},
     backgroundColor: '#0b0f1a',
+    tokens: [],
   };
 }

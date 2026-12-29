@@ -26,6 +26,10 @@ import {
   Pin,
   Combine,
   PenTool,
+  Component,
+  Diamond,
+  Unlink,
+  RotateCcw,
 } from 'lucide-react';
 import {
   AutoLayoutAlign,
@@ -47,6 +51,7 @@ import {
   isControlledByAutoLayout,
 } from '../../utils/autoLayoutEngine';
 import { canApplyBoolean } from '../../utils/vectorEngine';
+import { getVariantsForComponent } from '../../utils/componentEngine';
 
 interface DesignInspectorPanelProps {
   doc: DesignDocument;
@@ -62,6 +67,13 @@ interface DesignInspectorPanelProps {
   onResizeNodeWithConstraints: (nodeId: string, width: number, height: number) => void;
   onApplyBoolean: (op: BooleanOperation) => void;
   onEnterVectorEdit: (nodeId: string) => void;
+  onCreateComponent: () => void;
+  onAddVariant: (componentId: string) => void;
+  onInsertInstance: (componentId: string) => void;
+  onSwapVariant: (instanceId: string, targetComponentId: string) => void;
+  onDetachInstance: (instanceId: string) => void;
+  onResetInstance: (instanceId: string) => void;
+  onFocusNode: (nodeId: string) => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onCreateFramePreset: (preset: FramePreset) => void;
@@ -109,6 +121,13 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
   onResizeNodeWithConstraints,
   onApplyBoolean,
   onEnterVectorEdit,
+  onCreateComponent,
+  onAddVariant,
+  onInsertInstance,
+  onSwapVariant,
+  onDetachInstance,
+  onResetInstance,
+  onFocusNode,
   onDuplicate,
   onDelete,
   onCreateFramePreset,
@@ -193,6 +212,7 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
               ['Ctrl+D', 'Duplicar seleção'],
               ['Ctrl+G', 'Agrupar / Desagrupar'],
               ['Shift+A', 'Auto Layout (ativar/agrupar)'],
+              ['Ctrl+Alt+K', 'Criar Componente'],
               ['Ctrl+Z / Y', 'Desfazer / Refazer'],
               ['Shift+1', 'Enquadrar tudo'],
             ].map(([k, desc]) => (
@@ -221,6 +241,11 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
   const controlledByAL = single ? isControlledByAutoLayout(doc, single.id) : false;
   const showConstraints = Boolean(single && parentNode?.type === 'frame' && !controlledByAL);
   const showBooleans = canApplyBoolean(doc, selectedIds);
+  const colorTokens = (doc.tokens ?? []).filter((t) => t.type === 'color');
+  const numberTokens = (doc.tokens ?? []).filter((t) => t.type === 'number');
+  const instanceVariants = single?.componentId
+    ? getVariantsForComponent(doc, single.componentId)
+    : [];
 
   const updateAutoLayout = (patch: Partial<AutoLayoutConfig>) => {
     if (!single || !single.autoLayout) return;
@@ -362,6 +387,106 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
           )}
         </div>
 
+        {/* Component / Variant / Instance Section */}
+        <div className="space-y-2 border-t border-slate-800/80 pt-3">
+          {single?.isComponent ? (
+            <div className="rounded-xl border border-purple-500/35 bg-purple-500/10 p-2.5 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-purple-300">
+                <Component className="h-3.5 w-3.5" />
+                <span>Componente Principal</span>
+              </div>
+              <label className="block space-y-1">
+                <span className="text-[10px] text-purple-200/70">Variante</span>
+                <input
+                  type="text"
+                  value={single.variantName ?? 'Default'}
+                  onChange={(e) => patchSelected({ variantName: e.target.value })}
+                  className="w-full rounded-lg border border-purple-500/30 bg-slate-950/80 px-2 py-1 text-xs text-white outline-none focus:border-purple-400"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onAddVariant(single.id)}
+                  className="rounded-lg border border-purple-500/40 bg-purple-600/20 hover:bg-purple-600/35 py-1 text-[10px] font-semibold text-purple-200 cursor-pointer"
+                >
+                  + Variante
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onInsertInstance(single.id)}
+                  className="rounded-lg border border-purple-500/40 bg-purple-600/20 hover:bg-purple-600/35 py-1 text-[10px] font-semibold text-purple-200 cursor-pointer"
+                >
+                  + Instância
+                </button>
+              </div>
+            </div>
+          ) : single?.componentId ? (
+            <div className="rounded-xl border border-purple-500/35 bg-purple-500/10 p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-purple-300">
+                  <Diamond className="h-3.5 w-3.5" />
+                  <span>Instância</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onFocusNode(single.componentId!)}
+                  className="text-[10px] font-semibold text-purple-300 hover:underline cursor-pointer"
+                >
+                  Ir ao Principal
+                </button>
+              </div>
+
+              {instanceVariants.length > 1 && (
+                <label className="block space-y-1">
+                  <span className="text-[10px] text-purple-200/70">Variante</span>
+                  <select
+                    value={single.componentId}
+                    onChange={(e) => onSwapVariant(single.id, e.target.value)}
+                    className="w-full rounded-lg border border-purple-500/35 bg-slate-950/90 px-2 py-1 text-xs text-white outline-none"
+                  >
+                    {instanceVariants.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.variantName || v.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onResetInstance(single.id)}
+                  title="Redefinir overrides"
+                  className="flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 py-1 text-[10px] font-semibold text-slate-300 cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Redefinir</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDetachInstance(single.id)}
+                  title="Desvincular do Componente Principal"
+                  className="flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 py-1 text-[10px] font-semibold text-slate-300 cursor-pointer"
+                >
+                  <Unlink className="h-3 w-3" />
+                  <span>Desvincular</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onCreateComponent}
+              className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-purple-500/35 bg-purple-500/10 hover:bg-purple-500/20 py-1.5 text-[11px] font-semibold text-purple-200 transition-colors cursor-pointer"
+            >
+              <Component className="h-3.5 w-3.5 text-purple-400" />
+              <span>Criar Componente (Ctrl+Alt+K)</span>
+            </button>
+          )}
+        </div>
+
         {/* Boolean Operations (when 2+ shapes selected) */}
         {showBooleans && (
           <div className="space-y-2 border-t border-slate-800/80 pt-3">
@@ -495,11 +620,47 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
                   value={single.cornerRadius}
                   min={0}
                   onChange={(cornerRadius) =>
-                    patchSelected({ cornerRadius: Math.max(0, cornerRadius) })
+                    patchSelected({
+                      cornerRadius: Math.max(0, cornerRadius),
+                      tokenBindings: {
+                        ...single.tokenBindings,
+                        cornerRadius: undefined,
+                      },
+                    })
                   }
                 />
               )}
             </div>
+
+            {numberTokens.length > 0 &&
+              (single.type === 'frame' ||
+                single.type === 'rectangle' ||
+                single.type === 'image') && (
+                <select
+                  value={single.tokenBindings?.cornerRadius ?? ''}
+                  onChange={(e) => {
+                    const tokId = e.target.value || undefined;
+                    const tok = numberTokens.find((t) => t.id === tokId);
+                    patchSelected({
+                      ...(tok && typeof tok.value === 'number'
+                        ? { cornerRadius: Math.max(0, tok.value) }
+                        : {}),
+                      tokenBindings: {
+                        ...single.tokenBindings,
+                        cornerRadius: tokId,
+                      },
+                    });
+                  }}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[10px] text-sky-300 outline-none"
+                >
+                  <option value="">Token de Raio (nenhum)</option>
+                  {numberTokens.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      Token: {t.name} ({t.value}px)
+                    </option>
+                  ))}
+                </select>
+              )}
 
             {single.type === 'frame' && (
               <label className="flex items-center justify-between pt-1 cursor-pointer">
@@ -1089,16 +1250,58 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
                     <input
                       type="color"
                       value={primary.fill}
-                      onChange={(e) => patchSelected({ fill: e.target.value })}
+                      onChange={(e) =>
+                        patchSelected({
+                          fill: e.target.value,
+                          tokenBindings: {
+                            ...primary.tokenBindings,
+                            fill: undefined,
+                          },
+                        })
+                      }
                       className="h-7 w-7 rounded border border-slate-700 bg-transparent cursor-pointer"
                     />
                     <input
                       type="text"
                       value={primary.fill}
-                      onChange={(e) => patchSelected({ fill: e.target.value })}
+                      onChange={(e) =>
+                        patchSelected({
+                          fill: e.target.value,
+                          tokenBindings: {
+                            ...primary.tokenBindings,
+                            fill: undefined,
+                          },
+                        })
+                      }
                       className="flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs font-mono text-slate-200 outline-none focus:border-indigo-500"
                     />
                   </div>
+                  {colorTokens.length > 0 && (
+                    <select
+                      value={primary.tokenBindings?.fill ?? ''}
+                      onChange={(e) => {
+                        const tokId = e.target.value || undefined;
+                        const tok = colorTokens.find((t) => t.id === tokId);
+                        patchSelected({
+                          ...(tok && typeof tok.value === 'string'
+                            ? { fill: tok.value }
+                            : {}),
+                          tokenBindings: {
+                            ...primary.tokenBindings,
+                            fill: tokId,
+                          },
+                        });
+                      }}
+                      className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[10px] text-purple-300 outline-none"
+                    >
+                      <option value="">Token de Cor (nenhum)</option>
+                      {colorTokens.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          ● {t.name} ({t.value})
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <div className="grid grid-cols-7 gap-1">
                     {DEFAULT_SWATCHES.map((swatch) => (
                       <button

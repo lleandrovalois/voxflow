@@ -5,6 +5,7 @@ import {
   DesignDocument,
   DesignNode,
   DesignNodeType,
+  DesignToken,
   DesignTool,
   FramePreset,
   SmartGuide,
@@ -44,6 +45,18 @@ import {
   getVectorNodeSvgPath,
   normalizeVectorPoints,
 } from '../../utils/vectorEngine';
+import {
+  addComponentVariant,
+  applyTokensToDocument,
+  createComponentFromSelection,
+  createStarterTokens,
+  detachInstance,
+  findOwningInstance,
+  instantiateComponent,
+  resetInstanceOverrides,
+  swapInstanceVariant,
+  syncAllInstancesFromComponents,
+} from '../../utils/componentEngine';
 import { readImageFile } from '../../utils/imageHelpers';
 import { DesignToolbar } from './DesignToolbar';
 import { DesignLayersPanel } from './DesignLayersPanel';
@@ -181,10 +194,12 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     baseSelected: Set<string>;
   } | null>(null);
 
-  // Commit a discrete document mutation with Undo support + Auto Layout resolution
+  // Commit a discrete document mutation with Undo support + Tokens + Component Sync + Auto Layout
   const commitDoc = useCallback(
     (nextDoc: DesignDocument) => {
-      const resolved = runAutoLayout(nextDoc);
+      const resolved = runAutoLayout(
+        syncAllInstancesFromComponents(applyTokensToDocument(nextDoc))
+      );
       if (resolved === docRef.current) return;
       setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), docRef.current]);
       setFuture([]);
@@ -192,6 +207,125 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     },
     [onChangeDoc]
   );
+
+  // Applies node patches while recording local overrides when editing inside an Instance
+  const commitNodePatches = useCallback(
+    (patches: Record<string, Partial<DesignNode>>) => {
+      const cur = docRef.current;
+      const enriched: Record<string, Partial<DesignNode>> = {};
+      for (const [id, patch] of Object.entries(patches)) {
+        const node = cur.nodes[id];
+        if (!node) continue;
+        const owningInst = findOwningInstance(cur, id);
+        if (owningInst) {
+          const prevOverrides = new Set(node.overrides ?? []);
+          Object.keys(patch).forEach((k) => {
+            if (k !== 'overrides') prevOverrides.add(k);
+          });
+          enriched[id] = { ...patch, overrides: Array.from(prevOverrides) };
+        } else {
+          enriched[id] = patch;
+        }
+      }
+      commitDoc(updateNodesInDoc(cur, enriched));
+    },
+    [commitDoc]
+  );
+
+  const handleCreateComponent = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    const { doc: nextDoc, componentId, message } = createComponentFromSelection(
+      docRef.current,
+      Array.from(selectedIds)
+    );
+    if (componentId) {
+      commitDoc(nextDoc);
+      setSelectedIds(new Set([componentId]));
+    }
+    if (message) onToast(message);
+  }, [commitDoc, onToast, selectedIds]);
+
+  const handleInsertComponentInstance = useCallback(
+    (componentId: string) => {
+      const { doc: nextDoc, instanceId } = instantiateComponent(
+        docRef.current,
+        componentId
+      );
+      if (instanceId) {
+        commitDoc(nextDoc);
+        setSelectedIds(new Set([instanceId]));
+        onToast('Instância inserida no canvas!');
+      }
+    },
+    [commitDoc, onToast]
+  );
+
+  const handleAddVariant = useCallback(
+    (componentId: string) => {
+      const { doc: nextDoc, variantId, message } = addComponentVariant(
+        docRef.current,
+        componentId
+      );
+      if (variantId) {
+        commitDoc(nextDoc);
+        setSelectedIds(new Set([variantId]));
+      }
+      if (message) onToast(message);
+    },
+    [commitDoc, onToast]
+  );
+
+  const handleSwapVariant = useCallback(
+    (instanceId: string, targetComponentId: string) => {
+      const { doc: nextDoc, newInstanceId } = swapInstanceVariant(
+        docRef.current,
+        instanceId,
+        targetComponentId
+      );
+      if (newInstanceId) {
+        commitDoc(nextDoc);
+        setSelectedIds(new Set([newInstanceId]));
+        onToast('Variante trocada!');
+      }
+    },
+    [commitDoc, onToast]
+  );
+
+  const handleDetachInstance = useCallback(
+    (instanceId: string) => {
+      commitDoc(detachInstance(docRef.current, instanceId));
+      onToast('Instância desvinculada.');
+    },
+    [commitDoc, onToast]
+  );
+
+  const handleResetInstance = useCallback(
+    (instanceId: string) => {
+      const { doc: nextDoc, newInstanceId } = resetInstanceOverrides(
+        docRef.current,
+        instanceId
+      );
+      if (newInstanceId) {
+        commitDoc(nextDoc);
+        setSelectedIds(new Set([newInstanceId]));
+        onToast('Overrides redefinidos!');
+      }
+    },
+    [commitDoc, onToast]
+  );
+
+  const handleUpdateTokens = useCallback(
+    (tokens: DesignToken[]) => {
+      commitDoc({ ...docRef.current, tokens });
+    },
+    [commitDoc]
+  );
+
+  const handleSeedStarterTokens = useCallback(() => {
+    const starter = createStarterTokens();
+    commitDoc({ ...docRef.current, tokens: starter });
+    onToast('8 Design Tokens iniciais criados!');
+  }, [commitDoc, onToast]);
 
   const handleToggleAutoLayout = useCallback(() => {
     if (selectedIds.size === 0) return;
@@ -700,6 +834,13 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         return;
       }
 
+      // Ctrl+Alt+K: Create Component
+      if (mod && e.altKey && key === 'k') {
+        e.preventDefault();
+        handleCreateComponent();
+        return;
+      }
+
       // Shift+A: Toggle or Wrap Auto Layout
       if (!mod && e.shiftKey && key === 'a') {
         e.preventDefault();
@@ -755,6 +896,7 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     editingVectorId,
     finishPenDraft,
     fitAll,
+    handleCreateComponent,
     handleRedo,
     handleToggleAutoLayout,
     handleUndo,
@@ -1504,8 +1646,8 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
             isHovered ? 'outline-1 outline-indigo-400/70' : undefined
           }
         >
-          {/* Figma-style Top-Level Frame Header Label */}
-          {isTopFrame && (
+          {/* Figma-style Top-Level Frame / Component / Instance Header Label */}
+          {(isTopFrame || node.isComponent || node.componentId) && (
             <div
               onPointerDown={(e) => handleNodePointerDown(e, nodeId)}
               style={{
@@ -1516,10 +1658,23 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
                 transform: `scale(${1 / viewport.zoom})`,
               }}
               className={`flex items-center gap-1.5 whitespace-nowrap select-none cursor-pointer px-1 py-0.5 rounded text-xs font-semibold ${
-                isSelected ? 'text-indigo-300' : 'text-slate-400 hover:text-slate-200'
+                node.isComponent || node.componentId
+                  ? isSelected
+                    ? 'text-purple-300'
+                    : 'text-purple-400/90 hover:text-purple-300'
+                  : isSelected
+                  ? 'text-indigo-300'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <span>{node.name}</span>
+              {node.isComponent && <span className="text-[11px]">❖</span>}
+              {node.componentId && <span className="text-[11px]">◇</span>}
+              <span>
+                {node.name}
+                {node.isComponent && node.variantName
+                  ? ` / ${node.variantName}`
+                  : ''}
+              </span>
               {node.autoLayout?.enabled && (
                 <span className="rounded bg-sky-500/20 border border-sky-400/40 px-1 py-px text-[9px] font-bold text-sky-300">
                   AL
@@ -1756,13 +1911,21 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
             <textarea
               autoFocus
               value={node.text ?? ''}
-              onChange={(e) =>
-                onChangeDoc(
-                  updateNodesInDoc(docRef.current, {
-                    [nodeId]: { text: e.target.value },
-                  })
-                )
-              }
+              onChange={(e) => {
+                const cur = docRef.current;
+                const owningInst = findOwningInstance(cur, nodeId);
+                const prevOverrides = new Set(node.overrides ?? []);
+                if (owningInst) prevOverrides.add('text');
+                const updated = updateNodesInDoc(cur, {
+                  [nodeId]: {
+                    text: e.target.value,
+                    ...(owningInst
+                      ? { overrides: Array.from(prevOverrides) }
+                      : {}),
+                  },
+                });
+                onChangeDoc(syncAllInstancesFromComponents(updated));
+              }}
               onBlur={() => setEditingTextId(null)}
               onPointerDown={(e) => e.stopPropagation()}
               style={{
@@ -1917,6 +2080,9 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         }}
         onCreateFramePreset={handleCreateFramePreset}
         onFocusNode={focusNode}
+        onInsertComponentInstance={handleInsertComponentInstance}
+        onUpdateTokens={handleUpdateTokens}
+        onSeedStarterTokens={handleSeedStarterTokens}
       />
 
       {/* Center: Infinite Figma Canvas */}
@@ -2225,7 +2391,12 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
           )}
 
           {/* Selection Bounding Box + 8 Resize Handles + Rotate Handle */}
-          {selectionBounds && !editingTextId && !editingVectorId && (
+          {selectionBounds && !editingTextId && !editingVectorId && (() => {
+            const isCompSelection = Boolean(
+              singleSelectedNode?.isComponent || singleSelectedNode?.componentId
+            );
+            const selColor = isCompSelection ? '#a855f7' : '#6366f1';
+            return (
             <>
               <div
                 style={{
@@ -2234,7 +2405,7 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
                   top: selectionBounds.y,
                   width: selectionBounds.width,
                   height: selectionBounds.height,
-                  border: `${strokeInv}px solid #6366f1`,
+                  border: `${strokeInv}px solid ${selColor}`,
                   pointerEvents: 'none',
                   zIndex: 1000,
                 }}
@@ -2310,8 +2481,9 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
                   transformOrigin: 'top center',
                   pointerEvents: 'none',
                   zIndex: 1002,
+                  backgroundColor: selColor,
                 }}
-                className="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[10px] font-mono font-bold text-white whitespace-nowrap shadow-md"
+                className="rounded-md px-1.5 py-0.5 text-[10px] font-mono font-bold text-white whitespace-nowrap shadow-md"
               >
                 {Math.round(selectionBounds.width)} × {Math.round(selectionBounds.height)}
                 {singleSelectedNode?.rotation
@@ -2319,7 +2491,8 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
                   : ''}
               </div>
             </>
-          )}
+            );
+          })()}
         </div>
 
         {/* Marquee Box (Container-space) */}
@@ -2432,7 +2605,7 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
       <DesignInspectorPanel
         doc={doc}
         selectedIds={selectedIds}
-        onUpdateNodes={(patches) => commitDoc(updateNodesInDoc(doc, patches))}
+        onUpdateNodes={commitNodePatches}
         onUpdateCanvasBg={(backgroundColor) =>
           commitDoc({ ...doc, backgroundColor })
         }
@@ -2468,6 +2641,13 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         onResizeNodeWithConstraints={handleResizeNodeWithConstraints}
         onApplyBoolean={handleApplyBoolean}
         onEnterVectorEdit={(nodeId) => setEditingVectorId(nodeId)}
+        onCreateComponent={handleCreateComponent}
+        onAddVariant={handleAddVariant}
+        onInsertInstance={handleInsertComponentInstance}
+        onSwapVariant={handleSwapVariant}
+        onDetachInstance={handleDetachInstance}
+        onResetInstance={handleResetInstance}
+        onFocusNode={focusNode}
         onDuplicate={() => {
           const { doc: nextDoc, newIds } = duplicateNodesInDoc(
             doc,
