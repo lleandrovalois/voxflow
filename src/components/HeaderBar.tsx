@@ -11,13 +11,16 @@ import {
   Layers,
   Check,
   Pencil,
+  Building2,
 } from 'lucide-react';
 import { ProtoProject } from '../types/project';
+import { hasCompanyData } from '../storage/db';
 
 interface HeaderBarProps {
   project: ProtoProject;
   onRenameProject: (newName: string) => void;
   onOpenProjects: () => void;
+  onOpenCompanySettings: () => void;
   onAddScreens: (files: FileList | File[]) => void;
   onAutoLayout: () => void;
   onExportJson: () => void;
@@ -31,6 +34,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   project,
   onRenameProject,
   onOpenProjects,
+  onOpenCompanySettings,
   onAddScreens,
   onAutoLayout,
   onExportJson,
@@ -218,6 +222,32 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         >
           <Plus className="h-3.5 w-3.5 text-indigo-400" />
           <span>Anexar Prints</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenCompanySettings}
+          className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            hasCompanyData(project.company)
+              ? 'border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-200'
+              : 'border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-300'
+          }`}
+          title="Configurar marca e dados da empresa para apresentação e PDF"
+        >
+          {project.company?.logoDataUrl ? (
+            <span className="h-4 w-4 rounded bg-white/95 p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
+              <img
+                src={project.company.logoDataUrl}
+                alt=""
+                className="max-h-full max-w-full object-contain"
+              />
+            </span>
+          ) : (
+            <Building2 className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+          )}
+          <span className="hidden lg:inline max-w-[110px] truncate">
+            {project.company?.name?.trim() || 'Empresa'}
+          </span>
         </button>
 
         <button

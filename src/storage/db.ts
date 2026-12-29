@@ -1,8 +1,48 @@
 import {
   COMMENT_CATEGORY_CONFIG,
+  CompanyInfo,
   ProtoProject,
   STATUS_CONFIG,
 } from '../types/project';
+
+const DEFAULT_COMPANY_KEY = 'voxflow_default_company';
+
+export function hasCompanyData(company?: CompanyInfo | null): boolean {
+  if (!company) return false;
+  return Boolean(
+    company.name?.trim() ||
+      company.logoDataUrl ||
+      company.tagline?.trim() ||
+      company.document?.trim() ||
+      company.email?.trim() ||
+      company.phone?.trim() ||
+      company.website?.trim() ||
+      company.address?.trim()
+  );
+}
+
+export function loadDefaultCompany(): CompanyInfo | undefined {
+  try {
+    const raw = localStorage.getItem(DEFAULT_COMPANY_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as CompanyInfo;
+    return hasCompanyData(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveDefaultCompany(company?: CompanyInfo): void {
+  try {
+    if (!company || !hasCompanyData(company)) {
+      localStorage.removeItem(DEFAULT_COMPANY_KEY);
+      return;
+    }
+    localStorage.setItem(DEFAULT_COMPANY_KEY, JSON.stringify(company));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const DB_NAME = 'voxflow_db';
 const DB_VERSION = 1;
@@ -114,9 +154,30 @@ export function buildHomologationMarkdown(project: ProtoProject): string {
   ).length;
   const pending = project.screens.filter((s) => s.status === 'pending').length;
 
+  const company = project.company;
+  const companyLines: string[] = [];
+  if (hasCompanyData(company) && company) {
+    if (company.name?.trim()) {
+      companyLines.push(
+        `**Empresa:** ${company.name.trim()}${company.tagline?.trim() ? ` — ${company.tagline.trim()}` : ''}`
+      );
+    }
+    const details: string[] = [];
+    if (company.document?.trim()) details.push(`CNPJ/Doc: ${company.document.trim()}`);
+    if (company.email?.trim()) details.push(`E-mail: ${company.email.trim()}`);
+    if (company.phone?.trim()) details.push(`Tel: ${company.phone.trim()}`);
+    if (company.website?.trim()) details.push(`Site: ${company.website.trim()}`);
+    if (company.address?.trim()) details.push(`Endereço: ${company.address.trim()}`);
+    if (details.length > 0) {
+      companyLines.push(details.join(' | '));
+    }
+  }
+
   const lines: string[] = [
     `# Ata de Homologação — ${project.name}`,
     '',
+    ...companyLines,
+    companyLines.length > 0 ? '' : '',
     project.description ? `> ${project.description}` : '',
     `Data: ${new Date().toLocaleString('pt-BR')}`,
     '',

@@ -75,3 +75,52 @@ export function readImageFile(file: File): Promise<LoadedImage> {
     reader.readAsDataURL(file);
   });
 }
+
+/**
+ * Reads a company logo image file (PNG, JPG, WebP, SVG) and returns a lightweight
+ * dataUrl while preserving transparency (PNG) and crispness up to 800px.
+ */
+export function readLogoFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Falha ao ler arquivo do logotipo.'));
+    reader.onload = () => {
+      const rawDataUrl = reader.result as string;
+      const img = new Image();
+      img.onerror = () =>
+        reject(new Error('Arquivo selecionado não é uma imagem válida.'));
+      img.onload = () => {
+        const maxDim = 800;
+        const natW = img.naturalWidth || 400;
+        const natH = img.naturalHeight || 200;
+
+        if (
+          file.type === 'image/svg+xml' ||
+          (natW <= maxDim && natH <= maxDim && file.size <= 350_000)
+        ) {
+          resolve(rawDataUrl);
+          return;
+        }
+
+        const ratio = Math.min(1, maxDim / Math.max(natW, natH));
+        const width = Math.max(1, Math.round(natW * ratio));
+        const height = Math.max(1, Math.round(natH * ratio));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawDataUrl);
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}

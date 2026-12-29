@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import {
   COMMENT_CATEGORY_CONFIG,
+  CompanyInfo,
   EDGE_KIND_CONFIG,
   FlowEdgeKind,
   HomologationStatus,
@@ -8,6 +9,7 @@ import {
   ScreenNode,
   STATUS_CONFIG,
 } from '../types/project';
+import { hasCompanyData } from '../storage/db';
 import {
   CARD_WIDTH,
   computeAllEdgeGeometries,
@@ -21,6 +23,7 @@ export interface PdfExportOptions {
   largeFlowMapPage: boolean;
   showHotspotsOnPrints: boolean;
   showCommentPinsOnPrints: boolean;
+  includeCompanyBranding: boolean;
 }
 
 export const DEFAULT_PDF_OPTIONS: PdfExportOptions = {
@@ -30,6 +33,7 @@ export const DEFAULT_PDF_OPTIONS: PdfExportOptions = {
   largeFlowMapPage: true,
   showHotspotsOnPrints: true,
   showCommentPinsOnPrints: true,
+  includeCompanyBranding: true,
 };
 
 interface RasterizedImage {
@@ -99,6 +103,57 @@ function safePdfText(input: string): string {
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '');
+}
+
+function parseHexColor(hex?: string, fallback: RGB = [79, 70, 229]): RGB {
+  if (!hex) return fallback;
+  const cleaned = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return fallback;
+  return [
+    parseInt(cleaned.slice(0, 2), 16),
+    parseInt(cleaned.slice(2, 4), 16),
+    parseInt(cleaned.slice(4, 6), 16),
+  ];
+}
+
+/**
+ * Rasterizes the company logo to PNG preserving transparency so it renders cleanly
+ * inside white badges or light slide headers in jsPDF.
+ */
+async function rasterizeLogo(
+  logoDataUrl?: string
+): Promise<RasterizedImage | null> {
+  if (!logoDataUrl) return null;
+  try {
+    const img = await loadImage(logoDataUrl);
+    const natW = img.naturalWidth || 400;
+    const natH = img.naturalHeight || 200;
+    const maxDim = 800;
+    const isSvg = logoDataUrl.startsWith('data:image/svg+xml');
+    const scale = isSvg
+      ? Math.min(2, maxDim / Math.max(natW, natH))
+      : Math.min(1, maxDim / Math.max(natW, natH));
+    const width = Math.max(1, Math.round(natW * scale));
+    const height = Math.max(1, Math.round(natH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      width,
+      height,
+      alias: 'company_logo',
+    };
+  } catch {
+    return null;
+  }
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -188,10 +243,16 @@ function drawVectorFlowMap(
   });
 
   geomMap.forEach((g) => {
-    minX = Math.min(minX, g.startX, g.endX, g.midX - 85, g.labelX - 95);
-    maxX = Math.max(maxX, g.startX, g.endX, g.midX + 85, g.labelX + 95);
-    minY = Math.min(minY, g.startY, g.endY, g.midY - 24, g.labelY - 22);
-    maxY = Math.max(maxY, g.startY, g.endY, g.midY + 24, g.labelY + 22);
+    g.points.forEach((pt) => {
+      minX = Math.min(minX, pt.x - 16);
+      maxX = Math.max(maxX, pt.x + 16);
+      minY = Math.min(minY, pt.y - 16);
+      maxY = Math.max(maxY, pt.y + 16);
+    });
+    minX = Math.min(minX, g.labelX - 95);
+    maxX = Math.max(maxX, g.labelX + 95);
+    minY = Math.min(minY, g.labelY - 22);
+    maxY = Math.max(maxY, g.labelY + 22);
   });
 
   const worldPadX = 36;
@@ -224,30 +285,65 @@ function drawVectorFlowMap(
     rgb: RGB;
   }[] = [];
 
+  const traceOrthogonalPath = (pts: { x: number; y: number }[], cornerR: number) => {
+    if (pts.length < 2) return;
+    doc.moveTo(pts[0].x, pts[0].y);
+    if (pts.length === 2) {
+      doc.lineTo(pts[1].x, pts[1].y);
+      return;
+    }
+    for (let i = 1; i < pts.length - 1; i++) {
+      const prev = pts[i - 1];
+      const curr = pts[i];
+      const next = pts[i + 1];
+      const v1x = curr.x - prev.x;
+      const v1y = curr.y - prev.y;
+      const v2x = next.x - curr.x;
+      const v2y = next.y - curr.y;
+      const len1 = Math.hypot(v1x, v1y);
+      const len2 = Math.hypot(v2x, v2y);
+      if (len1 < 0.1 || len2 < 0.1) {
+        doc.lineTo(curr.x, curr.y);
+        continue;
+      }
+      const r = Math.min(cornerR, len1 / 2, len2 / 2);
+      const p1x = curr.x - (v1x / len1) * r;
+      const p1y = curr.y - (v1y / len1) * r;
+      const p2x = curr.x + (v2x / len2) * r;
+      const p2y = curr.y + (v2y / len2) * r;
+      doc.lineTo(p1x, p1y);
+      // Quadratic bezier corner promoted exactly to cubic bezier
+      const cp1x = p1x + (2 / 3) * (curr.x - p1x);
+      const cp1y = p1y + (2 / 3) * (curr.y - p1y);
+      const cp2x = p2x + (2 / 3) * (curr.x - p2x);
+      const cp2y = p2y + (2 / 3) * (curr.y - p2y);
+      doc.curveTo(cp1x, cp1y, cp2x, cp2y, p2x, p2y);
+    }
+    const last = pts[pts.length - 1];
+    doc.lineTo(last.x, last.y);
+  };
+
   project.edges.forEach((edge) => {
     const geom = geomMap.get(edge.id);
-    if (!geom) return;
+    if (!geom || geom.points.length < 2) return;
 
     const cfg = EDGE_KIND_CONFIG[edge.kind];
     const rgb = EDGE_RGB[edge.kind];
-
-    const sx = tx(geom.startX);
-    const sy = ty(geom.startY);
-    const c1x = tx(geom.c1x);
-    const c1y = ty(geom.c1y);
-    const c2x = tx(geom.c2x);
-    const c2y = ty(geom.c2y);
-    const ex = tx(geom.endX);
-    const ey = ty(geom.endY);
+    const pdfPts = geom.points.map((p) => ({ x: tx(p.x), y: ty(p.y) }));
+    const sx = pdfPts[0].x;
+    const sy = pdfPts[0].y;
+    const ex = pdfPts[pdfPts.length - 1].x;
+    const ey = pdfPts[pdfPts.length - 1].y;
+    const prevPt = pdfPts[pdfPts.length - 2];
 
     const baseLineW = Math.max(0.35, Math.min(0.85, ts(2.5)));
+    const cornerR = Math.max(0.6, Math.min(2.6, ts(10)));
 
-    // Subtle white halo bridge behind each curve so crossing lines are effortless to follow
+    // Subtle white halo bridge behind each orthogonal line so crossings stay crisp
     doc.setLineDashPattern([], 0);
     doc.setDrawColor(248, 250, 252);
     doc.setLineWidth(baseLineW + 0.7);
-    doc.moveTo(sx, sy);
-    doc.curveTo(c1x, c1y, c2x, c2y, ex, ey);
+    traceOrthogonalPath(pdfPts, cornerR);
     doc.stroke();
 
     doc.setDrawColor(...rgb);
@@ -260,8 +356,7 @@ function drawVectorFlowMap(
       doc.setLineDashPattern([], 0);
     }
 
-    doc.moveTo(sx, sy);
-    doc.curveTo(c1x, c1y, c2x, c2y, ex, ey);
+    traceOrthogonalPath(pdfPts, cornerR);
     doc.stroke();
     doc.setLineDashPattern([], 0);
 
@@ -269,13 +364,9 @@ function drawVectorFlowMap(
     doc.setFillColor(...rgb);
     doc.circle(sx, sy, Math.max(0.55, Math.min(1.2, ts(3.2))), 'F');
 
-    // Exact cubic bezier end tangent for arrowhead
-    let dx = ex - c2x;
-    let dy = ey - c2y;
-    if (Math.hypot(dx, dy) < 0.001) {
-      dx = ex - sx;
-      dy = ey - sy;
-    }
+    // Exact end direction from the final straight segment
+    const dx = ex - prevPt.x;
+    const dy = ey - prevPt.y;
     const angle = Math.atan2(dy, dx);
     const headLen = Math.max(1.6, Math.min(3.4, ts(10.5)));
     const headAngle = Math.PI / 6.5;
@@ -468,7 +559,8 @@ function drawFooter(
   doc: jsPDF,
   projectName: string,
   pageNum: number,
-  totalPages: number
+  totalPages: number,
+  company?: CompanyInfo
 ) {
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -481,11 +573,27 @@ function drawFooter(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
-  doc.text(
-    safePdfText(`VoxFlow  |  ${projectName}`),
-    margin,
-    pageH - 6.5
-  );
+
+  const leftParts: string[] = [];
+  if (company?.name?.trim()) {
+    leftParts.push(company.name.trim());
+  } else {
+    leftParts.push('VoxFlow');
+  }
+  leftParts.push(projectName);
+  if (company?.website?.trim()) {
+    leftParts.push(company.website.trim());
+  } else if (company?.email?.trim()) {
+    leftParts.push(company.email.trim());
+  }
+
+  const maxLeftW = pageW - margin * 2 - 36;
+  let leftText = safePdfText(leftParts.join('  |  '));
+  while (doc.getTextWidth(leftText) > maxLeftW && leftText.length > 10) {
+    leftText = leftText.slice(0, -4) + '...';
+  }
+
+  doc.text(leftText, margin, pageH - 6.5);
   doc.text(
     `Página ${pageNum} de ${totalPages}`,
     pageW - margin,
@@ -502,14 +610,25 @@ export async function exportProjectToPdf(
     throw new Error('Adicione pelo menos uma tela antes de exportar o PDF.');
   }
 
-  // Pre-rasterize all screenshots at high resolution (up to 2400px)
+  const useCompany =
+    options.includeCompanyBranding && hasCompanyData(project.company)
+      ? project.company
+      : undefined;
+  const brandRgb = parseHexColor(useCompany?.primaryColor);
+
+  // Pre-rasterize all screenshots at high resolution (up to 2400px) + optional company logo
   const rasterMap = new Map<string, RasterizedImage>();
-  await Promise.all(
-    project.screens.map(async (s) => {
-      const r = await rasterizeImage(s);
-      rasterMap.set(s.id, r);
-    })
-  );
+  const [, logoRaster] = await Promise.all([
+    Promise.all(
+      project.screens.map(async (s) => {
+        const r = await rasterizeImage(s);
+        rasterMap.set(s.id, r);
+      })
+    ),
+    useCompany?.logoDataUrl
+      ? rasterizeLogo(useCompany.logoDataUrl)
+      : Promise.resolve(null),
+  ]);
 
   const doc = new jsPDF({
     orientation: options.orientation,
@@ -547,17 +666,53 @@ export async function exportProjectToPdf(
 
     doc.setFillColor(15, 23, 42);
     doc.rect(0, 0, baseW, 40, 'F');
-    doc.setFillColor(79, 70, 229);
+    doc.setFillColor(...brandRgb);
     doc.rect(0, 38.5, baseW, 1.5, 'F');
+
+    let logoBoxReserve = 0;
+    if (logoRaster) {
+      const maxLogoW = 42;
+      const maxLogoH = 19;
+      const lScale = Math.min(
+        maxLogoW / logoRaster.width,
+        maxLogoH / logoRaster.height
+      );
+      const lw = logoRaster.width * lScale;
+      const lh = logoRaster.height * lScale;
+      const padX = 4;
+      const padY = 3;
+      const boxW = lw + padX * 2;
+      const boxH = lh + padY * 2;
+      const boxX = baseW - margin - boxW;
+      const boxY = (38.5 - boxH) / 2;
+
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(boxX, boxY, boxW, boxH, 2.5, 2.5, 'F');
+      doc.addImage(
+        logoRaster.dataUrl,
+        'PNG',
+        boxX + padX,
+        boxY + padY,
+        lw,
+        lh,
+        logoRaster.alias,
+        'FAST'
+      );
+      logoBoxReserve = boxW + 8;
+    }
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(165, 180, 252);
-    doc.text('VOXFLOW  -  APRESENTAÇÃO DE HOMOLOGAÇÃO DE PROTÓTIPO', margin, 13);
+    const eyebrow = useCompany?.name?.trim()
+      ? `${useCompany.name.trim().toUpperCase()}  -  APRESENTAÇÃO DE HOMOLOGAÇÃO`
+      : 'VOXFLOW  -  APRESENTAÇÃO DE HOMOLOGAÇÃO DE PROTÓTIPO';
+    doc.text(safePdfText(eyebrow), margin, 13);
 
     doc.setFontSize(20);
     doc.setTextColor(255, 255, 255);
-    const titleLines = doc.splitTextToSize(safePdfText(project.name), contentW - 45);
+    const titleMaxW = contentW - Math.max(20, logoBoxReserve);
+    const titleLines = doc.splitTextToSize(safePdfText(project.name), titleMaxW);
     doc.text(titleLines[0] || safePdfText(project.name), margin, 24);
 
     doc.setFont('helvetica', 'normal');
@@ -566,7 +721,67 @@ export async function exportProjectToPdf(
     const exportDate = new Date().toLocaleString('pt-BR');
     doc.text(safePdfText(`Gerado em ${exportDate}`), margin, 32.5);
 
-    let cursorY = 48;
+    let cursorY = 47;
+
+    if (useCompany) {
+      const companyTitle = useCompany.name?.trim() || '';
+      const companyTagline = useCompany.tagline?.trim() || '';
+      const detailParts: string[] = [];
+      if (useCompany.document?.trim())
+        detailParts.push(`CNPJ/Doc: ${useCompany.document.trim()}`);
+      if (useCompany.email?.trim())
+        detailParts.push(useCompany.email.trim());
+      if (useCompany.phone?.trim())
+        detailParts.push(useCompany.phone.trim());
+      if (useCompany.website?.trim())
+        detailParts.push(useCompany.website.trim());
+      if (useCompany.address?.trim())
+        detailParts.push(useCompany.address.trim());
+
+      if (companyTitle || companyTagline || detailParts.length > 0) {
+        const detailsText = safePdfText(detailParts.join('  |  '));
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.2);
+        const detailLines = detailsText
+          ? doc.splitTextToSize(detailsText, contentW - 10).slice(0, 2)
+          : [];
+        const hasHeaderLine = Boolean(companyTitle || companyTagline);
+        const cardH =
+          (hasHeaderLine ? 6.5 : 0) +
+          (detailLines.length > 0 ? detailLines.length * 4 + 2 : 0) +
+          4;
+
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(margin, cursorY, contentW, cardH, 2, 2, 'FD');
+
+        doc.setFillColor(...brandRgb);
+        doc.roundedRect(margin, cursorY, 2, cardH, 1, 1, 'F');
+
+        let cy = cursorY + 5.5;
+        if (hasHeaderLine) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(9.5);
+          doc.setTextColor(15, 23, 42);
+          const headerText = companyTitle
+            ? companyTagline
+              ? `${companyTitle}  -  ${companyTagline}`
+              : companyTitle
+            : companyTagline;
+          doc.text(safePdfText(headerText), margin + 5.5, cy);
+          cy += 5;
+        }
+        if (detailLines.length > 0) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(8.2);
+          doc.setTextColor(71, 85, 105);
+          doc.text(detailLines, margin + 5.5, cy);
+        }
+
+        cursorY += cardH + 5;
+      }
+    }
 
     if (project.description) {
       doc.setFont('helvetica', 'normal');
@@ -744,6 +959,32 @@ export async function exportProjectToPdf(
       21.5
     );
 
+    if (logoRaster) {
+      const mScale = Math.min(34 / logoRaster.width, 10 / logoRaster.height);
+      const lw = logoRaster.width * mScale;
+      const lh = logoRaster.height * mScale;
+      doc.addImage(
+        logoRaster.dataUrl,
+        'PNG',
+        mapPageW - margin - lw,
+        10.5 + (10 - lh) / 2,
+        lw,
+        lh,
+        logoRaster.alias,
+        'FAST'
+      );
+    } else if (useCompany?.name?.trim()) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...brandRgb);
+      doc.text(
+        safePdfText(useCompany.name.trim()),
+        mapPageW - margin,
+        16,
+        { align: 'right' }
+      );
+    }
+
     drawVectorFlowMap(
       doc,
       project,
@@ -772,7 +1013,7 @@ export async function exportProjectToPdf(
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
-    doc.setTextColor(79, 70, 229);
+    doc.setTextColor(...brandRgb);
     const stepTag = screen.isStart
       ? `TELA ${idx + 1} DE ${project.screens.length}  -  TELA INICIAL`
       : `TELA ${idx + 1} DE ${project.screens.length}`;
@@ -783,6 +1024,29 @@ export async function exportProjectToPdf(
     doc.text(safePdfText(screen.title), margin, 15.2);
 
     drawStatusPill(doc, screen.status, pageW - margin, 7, true);
+
+    if (logoRaster) {
+      const statusLabel = safePdfText(STATUS_CONFIG[screen.status].label);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      const pillW = doc.getTextWidth(statusLabel) + 8;
+
+      const sScale = Math.min(26 / logoRaster.width, 9.5 / logoRaster.height);
+      const lw = logoRaster.width * sScale;
+      const lh = logoRaster.height * sScale;
+      const lx = pageW - margin - pillW - 6 - lw;
+      const ly = (20 - lh) / 2;
+      doc.addImage(
+        logoRaster.dataUrl,
+        'PNG',
+        lx,
+        ly,
+        lw,
+        lh,
+        logoRaster.alias,
+        'FAST'
+      );
+    }
 
     const isLandscape = options.orientation === 'landscape';
     const topY = 25;
@@ -997,7 +1261,7 @@ export async function exportProjectToPdf(
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
-    drawFooter(doc, project.name, p, totalPages);
+    drawFooter(doc, project.name, p, totalPages, useCompany);
   }
 
   const safeFileName = project.name

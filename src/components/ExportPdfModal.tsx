@@ -9,8 +9,10 @@ import {
   MousePointerClick,
   MessageSquare,
   FileText,
+  Building2,
 } from 'lucide-react';
 import { ProtoProject } from '../types/project';
+import { hasCompanyData } from '../storage/db';
 import {
   DEFAULT_PDF_OPTIONS,
   exportProjectToPdf,
@@ -19,12 +21,14 @@ import {
 
 interface ExportPdfModalProps {
   project: ProtoProject;
+  onOpenCompanySettings: () => void;
   onSuccess: () => void;
   onClose: () => void;
 }
 
 export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
   project,
+  onOpenCompanySettings,
   onSuccess,
   onClose,
 }) => {
@@ -225,6 +229,66 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
                 className="h-4 w-4 accent-indigo-600 rounded cursor-pointer"
               />
             </label>
+
+            {/* Company Branding Row */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <label className="flex items-center gap-2.5 text-xs font-medium text-slate-200 cursor-pointer flex-1 min-w-0">
+                  <Building2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <span className="truncate">
+                    Incluir marca e dados da empresa
+                  </span>
+                </label>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onOpenCompanySettings}
+                    className="rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2 py-1 text-[11px] font-semibold text-indigo-300 cursor-pointer"
+                  >
+                    {hasCompanyData(project.company) ? 'Editar' : 'Configurar'}
+                  </button>
+                  <input
+                    type="checkbox"
+                    checked={options.includeCompanyBranding}
+                    onChange={(e) =>
+                      setOptions((o) => ({
+                        ...o,
+                        includeCompanyBranding: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 accent-indigo-600 rounded cursor-pointer"
+                  />
+                </div>
+              </div>
+              {hasCompanyData(project.company) && project.company ? (
+                <div className="flex items-center gap-2.5 pt-1 border-t border-slate-800/80">
+                  {project.company.logoDataUrl && (
+                    <div className="h-7 px-1.5 rounded bg-white flex items-center justify-center shrink-0">
+                      <img
+                        src={project.company.logoDataUrl}
+                        alt=""
+                        className="max-h-5 max-w-[64px] object-contain"
+                      />
+                    </div>
+                  )}
+                  <div className="min-w-0 text-[11px] text-slate-400 truncate">
+                    <span className="font-semibold text-slate-200">
+                      {project.company.name || 'Marca configurada'}
+                    </span>
+                    {project.company.document
+                      ? ` · ${project.company.document}`
+                      : ''}
+                    {project.company.website
+                      ? ` · ${project.company.website}`
+                      : ''}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  Nenhuma empresa configurada. Clique em "Configurar" para adicionar logotipo e dados.
+                </p>
+              )}
+            </div>
           </div>
 
           {error && (

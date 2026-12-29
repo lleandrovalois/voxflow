@@ -35,7 +35,7 @@ import {
   computeAllEdgeGeometries,
   getScreenCardHeight,
 } from '../utils/layout';
-import { buildHomologationMarkdown } from '../storage/db';
+import { buildHomologationMarkdown, hasCompanyData } from '../storage/db';
 import { generateId } from '../utils/imageHelpers';
 import { StatusBadge } from './StatusBadge';
 
@@ -340,10 +340,27 @@ export const PresentationMode: React.FC<PresentationModeProps> = ({
     (s) => s.status === 'approved'
   ).length;
 
+  const company = hasCompanyData(project.company) ? project.company : undefined;
+  const brandAccent = company?.primaryColor || '#4f46e5';
+  const companyMetaParts = [
+    company?.document?.trim(),
+    company?.email?.trim(),
+    company?.phone?.trim(),
+    company?.website?.trim(),
+    company?.address?.trim(),
+  ].filter(Boolean) as string[];
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col">
       {/* Presentation Top Bar */}
-      <header className="h-14 shrink-0 border-b border-slate-800/90 bg-slate-950/95 backdrop-blur-md px-4 flex items-center justify-between gap-3 z-20">
+      <header
+        className="h-14 shrink-0 border-b border-slate-800/90 bg-slate-950/95 backdrop-blur-md px-4 flex items-center justify-between gap-3 z-20"
+        style={
+          company?.primaryColor
+            ? { borderBottomColor: `${brandAccent}66` }
+            : undefined
+        }
+      >
         {/* Left: Navigation Controls & Current Screen */}
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -355,6 +372,35 @@ export const PresentationMode: React.FC<PresentationModeProps> = ({
             <X className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Sair</span>
           </button>
+
+          {company && (
+            <>
+              <div className="flex items-center gap-2 shrink-0 max-w-[200px]">
+                {company.logoDataUrl && (
+                  <div className="h-8 px-2 rounded-lg bg-white flex items-center justify-center shrink-0 shadow-sm">
+                    <img
+                      src={company.logoDataUrl}
+                      alt={company.name || 'Logo'}
+                      className="max-h-6 max-w-[84px] w-auto object-contain"
+                    />
+                  </div>
+                )}
+                {company.name && (
+                  <div className="hidden md:flex flex-col leading-tight min-w-0">
+                    <span className="text-xs font-bold text-white truncate">
+                      {company.name}
+                    </span>
+                    {company.tagline && (
+                      <span className="text-[10px] text-slate-400 truncate">
+                        {company.tagline}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="h-5 w-px bg-slate-800 shrink-0" />
+            </>
+          )}
 
           <div className="flex items-center rounded-lg border border-slate-800 bg-slate-900 overflow-hidden shrink-0">
             <button
@@ -753,6 +799,32 @@ export const PresentationMode: React.FC<PresentationModeProps> = ({
                   </span>
                 )}
               </div>
+
+              {company && (company.name || companyMetaParts.length > 0) && (
+                <div className="w-full pt-2 mt-0.5 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{ backgroundColor: brandAccent }}
+                    />
+                    <span className="font-semibold text-slate-200 truncate">
+                      {company.name || project.name}
+                    </span>
+                    {company.tagline && (
+                      <span className="text-slate-500 hidden sm:inline truncate">
+                        — {company.tagline}
+                      </span>
+                    )}
+                  </div>
+                  {companyMetaParts.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
+                      {companyMetaParts.map((part, idx) => (
+                        <span key={idx}>{part}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -788,6 +860,32 @@ export const PresentationMode: React.FC<PresentationModeProps> = ({
                 </p>
               </div>
             </div>
+
+            {company && (
+              <div className="absolute top-4 right-4 z-30 pointer-events-none hidden sm:flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/90 px-3.5 py-2 shadow-xl">
+                {company.logoDataUrl && (
+                  <div className="h-8 px-2 rounded-lg bg-white flex items-center justify-center shrink-0">
+                    <img
+                      src={company.logoDataUrl}
+                      alt={company.name || 'Logo'}
+                      className="max-h-6 max-w-[80px] object-contain"
+                    />
+                  </div>
+                )}
+                <div className="leading-tight">
+                  {company.name && (
+                    <div className="text-xs font-bold text-white">
+                      {company.name}
+                    </div>
+                  )}
+                  {(company.website || company.email || company.tagline) && (
+                    <div className="text-[10px] text-slate-400">
+                      {company.website || company.email || company.tagline}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Crisp Vector SVG Edges */}
             <svg className="absolute inset-0 w-full h-full pointer-events-none z-10">
@@ -1108,19 +1206,36 @@ export const PresentationMode: React.FC<PresentationModeProps> = ({
             className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-white">
-                  Resumo da Homologação — {project.name}
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Status consolidado de todas as telas e apontamentos da sessão
-                </p>
+            <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                {company?.logoDataUrl && (
+                  <div className="h-10 px-2.5 rounded-xl bg-white flex items-center justify-center shrink-0 shadow-sm">
+                    <img
+                      src={company.logoDataUrl}
+                      alt={company.name || 'Logo'}
+                      className="max-h-7 max-w-[96px] object-contain"
+                    />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-white truncate">
+                    Resumo da Homologação — {project.name}
+                  </h3>
+                  {company ? (
+                    <p className="text-xs text-slate-400 mt-0.5 truncate">
+                      {[company.name, ...companyMetaParts].filter(Boolean).join(' · ')}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Status consolidado de todas as telas e apontamentos da sessão
+                    </p>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSummary(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>

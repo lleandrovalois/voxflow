@@ -59,10 +59,23 @@ export interface FlowEdge {
   hotspotId?: string;
 }
 
+export interface CompanyInfo {
+  name: string;
+  logoDataUrl?: string;
+  tagline?: string;
+  document?: string;
+  email?: string;
+  phone?: string;
+  website?: string;
+  address?: string;
+  primaryColor?: string;
+}
+
 export interface ProtoProject {
   id: string;
   name: string;
   description: string;
+  company?: CompanyInfo;
   screens: ScreenNode[];
   edges: FlowEdge[];
   createdAt: string;

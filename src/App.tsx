@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CommentPin,
+  CompanyInfo,
   FlowEdge,
   HomologationStatus,
   ProtoProject,
@@ -11,7 +12,9 @@ import {
   deleteProject,
   exportProjectToJson,
   listProjects,
+  loadDefaultCompany,
   parseImportedProjectJson,
+  saveDefaultCompany,
   saveProject,
 } from './storage/db';
 import { createDemoProject } from './utils/demoProject';
@@ -23,6 +26,7 @@ import { ScreenEditorModal } from './components/ScreenEditorModal';
 import { PresentationMode } from './components/PresentationMode';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { ExportPdfModal } from './components/ExportPdfModal';
+import { CompanySettingsModal } from './components/CompanySettingsModal';
 
 /**
  * Keeps hotspot-backed FlowEdges automatically synchronized whenever a screen's hotspots change.
@@ -124,6 +128,7 @@ export default function App() {
   }>({ active: false });
   const [showProjectsModal, setShowProjectsModal] = useState(false);
   const [showExportPdfModal, setShowExportPdfModal] = useState(false);
+  const [showCompanyModal, setShowCompanyModal] = useState(false);
   const [fitTrigger, setFitTrigger] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -278,7 +283,14 @@ export default function App() {
   // Global Ctrl+V clipboard screenshot paste on the canvas!
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
-      if (editingScreen || presenting.active || showProjectsModal) return;
+      if (
+        editingScreen ||
+        presenting.active ||
+        showProjectsModal ||
+        showExportPdfModal ||
+        showCompanyModal
+      )
+        return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
@@ -309,15 +321,24 @@ export default function App() {
 
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [editingScreen, handleAddScreens, presenting.active, showProjectsModal]);
+  }, [
+    editingScreen,
+    handleAddScreens,
+    presenting.active,
+    showProjectsModal,
+    showExportPdfModal,
+    showCompanyModal,
+  ]);
 
   // Project management handlers
   const handleCreateProject = async (name: string, description: string) => {
     const now = new Date().toISOString();
+    const defaultCompany = loadDefaultCompany();
     const newProj: ProtoProject = {
       id: generateId('proj'),
       name,
       description,
+      company: defaultCompany,
       screens: [],
       edges: [],
       createdAt: now,
@@ -331,12 +352,31 @@ export default function App() {
   };
 
   const handleCreateDemo = async () => {
-    const demo = createDemoProject();
+    const defaultCompany = loadDefaultCompany();
+    const demo: ProtoProject = {
+      ...createDemoProject(),
+      company: defaultCompany,
+    };
     await saveProject(demo);
     setProjects((prev) => [demo, ...prev]);
     setActiveProjectId(demo.id);
     setTimeout(() => setFitTrigger((n) => n + 1), 60);
     showToast('Projeto exemplo carregado!');
+  };
+
+  const handleSaveCompany = (
+    company: CompanyInfo | undefined,
+    saveAsDefault: boolean
+  ) => {
+    mutateActiveProject((p) => ({ ...p, company }));
+    if (saveAsDefault) {
+      saveDefaultCompany(company);
+    }
+    showToast(
+      company
+        ? 'Marca e dados da empresa salvos!'
+        : 'Dados da empresa removidos do projeto.'
+    );
   };
 
   const handleDuplicateProject = async (proj: ProtoProject) => {
@@ -413,6 +453,7 @@ export default function App() {
           mutateActiveProject((p) => ({ ...p, name }))
         }
         onOpenProjects={() => setShowProjectsModal(true)}
+        onOpenCompanySettings={() => setShowCompanyModal(true)}
         onAddScreens={(files) => handleAddScreens(files)}
         onAutoLayout={() => {
           mutateActiveProject((p) => ({
@@ -673,8 +714,19 @@ export default function App() {
       {showExportPdfModal && (
         <ExportPdfModal
           project={activeProject}
+          onOpenCompanySettings={() => setShowCompanyModal(true)}
           onSuccess={() => showToast('PDF de homologação gerado e baixado!')}
           onClose={() => setShowExportPdfModal(false)}
+        />
+      )}
+
+      {/* Company Brand & Info Modal */}
+      {showCompanyModal && (
+        <CompanySettingsModal
+          company={activeProject.company}
+          projectName={activeProject.name}
+          onSave={handleSaveCompany}
+          onClose={() => setShowCompanyModal(false)}
         />
       )}
 

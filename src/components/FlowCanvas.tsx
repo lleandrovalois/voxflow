@@ -28,6 +28,7 @@ import {
   ScreenNode,
 } from '../types/project';
 import {
+  buildRoundedOrthogonalPath,
   CARD_WIDTH,
   computeAllEdgeGeometries,
   EdgeGeometry,
@@ -851,7 +852,26 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
           {connecting && (
             <path
-              d={`M ${connecting.startX} ${connecting.startY} C ${connecting.startX + 100} ${connecting.startY}, ${connecting.currX - 100} ${connecting.currY}, ${connecting.currX} ${connecting.currY}`}
+              d={buildRoundedOrthogonalPath(
+                Math.abs(connecting.currY - connecting.startY) <= 4
+                  ? [
+                      { x: connecting.startX, y: connecting.startY },
+                      { x: connecting.currX, y: connecting.startY },
+                    ]
+                  : [
+                      { x: connecting.startX, y: connecting.startY },
+                      {
+                        x: (connecting.startX + connecting.currX) / 2,
+                        y: connecting.startY,
+                      },
+                      {
+                        x: (connecting.startX + connecting.currX) / 2,
+                        y: connecting.currY,
+                      },
+                      { x: connecting.currX, y: connecting.currY },
+                    ],
+                10
+              )}
               fill="none"
               stroke="#a78bfa"
               strokeWidth={3}
