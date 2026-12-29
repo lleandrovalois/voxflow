@@ -12,6 +12,7 @@ import {
   PenTool,
   Type,
   Image as ImageIcon,
+  FileCode2,
   Undo2,
   Redo2,
   ZoomIn,
@@ -24,6 +25,7 @@ interface DesignToolbarProps {
   activeTool: DesignTool;
   onSelectTool: (tool: DesignTool) => void;
   onTriggerImageUpload: () => void;
+  onTriggerSvgImport: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -61,6 +63,7 @@ export const DesignToolbar: React.FC<DesignToolbarProps> = ({
   activeTool,
   onSelectTool,
   onTriggerImageUpload,
+  onTriggerSvgImport,
   canUndo,
   canRedo,
   onUndo,
@@ -103,6 +106,14 @@ export const DesignToolbar: React.FC<DesignToolbarProps> = ({
             </React.Fragment>
           );
         })}
+        <button
+          type="button"
+          onClick={onTriggerSvgImport}
+          title="Importar arquivo SVG (ou cole código SVG com Ctrl+V)"
+          className="relative flex items-center justify-center h-8 w-8 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-emerald-300 transition-colors cursor-pointer"
+        >
+          <FileCode2 className="h-4 w-4" />
+        </button>
       </div>
 
       <div className="h-5 w-px bg-slate-800 mx-1.5" />

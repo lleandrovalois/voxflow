@@ -58,6 +58,13 @@ import {
   syncAllInstancesFromComponents,
 } from '../../utils/componentEngine';
 import { readImageFile } from '../../utils/imageHelpers';
+import {
+  buildSelectionSvg,
+  ExportFormat,
+  ExportScale,
+  exportSelection,
+} from '../../utils/designExporter';
+import { importSvgIntoDocument } from '../../utils/svgImporter';
 import { DesignToolbar } from './DesignToolbar';
 import { DesignLayersPanel } from './DesignLayersPanel';
 import { DesignInspectorPanel } from './DesignInspectorPanel';
@@ -96,6 +103,7 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
 }) => {
   const canvasRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const svgInputRef = useRef<HTMLInputElement>(null);
 
   const [viewport, setViewport] = useState({ x: 120, y: 80, zoom: 0.75 });
   const [activeTool, setActiveTool] = useState<DesignTool>('select');
@@ -326,6 +334,79 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     commitDoc({ ...docRef.current, tokens: starter });
     onToast('8 Design Tokens iniciais criados!');
   }, [commitDoc, onToast]);
+
+  const handleImportSvgText = useCallback(
+    (svgText: string, nameHint?: string, worldPoint?: { x: number; y: number }) => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const targetPt = worldPoint ?? {
+        x: rect ? (rect.width / 2 - viewport.x) / viewport.zoom : 240,
+        y: rect ? (rect.height / 2 - viewport.y) / viewport.zoom : 240,
+      };
+      const { doc: nextDoc, createdId, count } = importSvgIntoDocument(
+        docRef.current,
+        svgText,
+        targetPt,
+        nameHint
+      );
+      if (createdId && count > 0) {
+        commitDoc(nextDoc);
+        setSelectedIds(new Set([createdId]));
+        setActiveTool('select');
+        onToast(`SVG importado (${count} ${count === 1 ? 'camada' : 'camadas'})!`);
+      } else {
+        onToast('Não foi possível importar elementos vetoriais deste SVG.');
+      }
+    },
+    [commitDoc, onToast, viewport]
+  );
+
+  const handleImportSvgFiles = useCallback(
+    async (files: FileList | File[], worldPoint?: { x: number; y: number }) => {
+      const svgFiles = Array.from(files).filter(
+        (f) => f.type === 'image/svg+xml' || f.name.toLowerCase().endsWith('.svg')
+      );
+      for (const file of svgFiles) {
+        try {
+          const text = await file.text();
+          handleImportSvgText(text, file.name, worldPoint);
+        } catch {
+          onToast(`Erro ao ler ${file.name}.`);
+        }
+      }
+    },
+    [handleImportSvgText, onToast]
+  );
+
+  const handleExportSelection = useCallback(
+    async (format: ExportFormat, scale: ExportScale) => {
+      try {
+        const filename = await exportSelection(
+          docRef.current,
+          Array.from(selectedIds),
+          format,
+          scale
+        );
+        onToast(`Exportado: ${filename}`);
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Erro ao exportar.');
+      }
+    },
+    [onToast, selectedIds]
+  );
+
+  const handleCopyAsSvg = useCallback(async () => {
+    const built = buildSelectionSvg(docRef.current, Array.from(selectedIds));
+    if (!built) {
+      onToast('Selecione ao menos um elemento para copiar como SVG.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(built.svg);
+      onToast('Código SVG copiado para a área de transferência!');
+    } catch {
+      onToast('Erro ao copiar SVG.');
+    }
+  }, [onToast, selectedIds]);
 
   const handleToggleAutoLayout = useCallback(() => {
     if (selectedIds.size === 0) return;
@@ -905,13 +986,19 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     selectedIds,
   ]);
 
-  // Clipboard image paste into Design Canvas
+  // Clipboard image & SVG paste into Design Canvas
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
       ) {
+        return;
+      }
+      const text = e.clipboardData?.getData('text/plain')?.trim();
+      if (text && /^<svg[\s>]/i.test(text)) {
+        e.preventDefault();
+        handleImportSvgText(text, 'SVG Colado');
         return;
       }
       const items = e.clipboardData?.items;
@@ -930,7 +1017,7 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [handleInsertImages]);
+  }, [handleImportSvgText, handleInsertImages]);
 
   // Start dragging selected nodes
   const beginMoveSelection = (
@@ -2039,7 +2126,7 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden bg-slate-950 relative">
-      {/* Hidden image uploader */}
+      {/* Hidden image & SVG uploaders */}
       <input
         ref={imageInputRef}
         type="file"
@@ -2049,6 +2136,19 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
             handleInsertImages(e.target.files);
+            e.target.value = '';
+          }
+        }}
+      />
+      <input
+        ref={svgInputRef}
+        type="file"
+        accept=".svg,image/svg+xml"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            handleImportSvgFiles(e.target.files);
             e.target.value = '';
           }
         }}
@@ -2094,10 +2194,16 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         onDrop={(e) => {
           e.preventDefault();
           if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            handleInsertImages(
-              e.dataTransfer.files,
-              screenToWorld(e.clientX, e.clientY)
+            const worldPt = screenToWorld(e.clientX, e.clientY);
+            const all = Array.from(e.dataTransfer.files);
+            const svgs = all.filter(
+              (f) => f.type === 'image/svg+xml' || f.name.toLowerCase().endsWith('.svg')
             );
+            const raster = all.filter(
+              (f) => f.type.startsWith('image/') && !svgs.includes(f)
+            );
+            if (svgs.length > 0) handleImportSvgFiles(svgs, worldPt);
+            if (raster.length > 0) handleInsertImages(raster, worldPt);
           }
         }}
         style={{
@@ -2588,6 +2694,7 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
             activeTool={activeTool}
             onSelectTool={setActiveTool}
             onTriggerImageUpload={() => imageInputRef.current?.click()}
+            onTriggerSvgImport={() => svgInputRef.current?.click()}
             canUndo={past.length > 0}
             canRedo={future.length > 0}
             onUndo={handleUndo}
@@ -2648,6 +2755,8 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         onDetachInstance={handleDetachInstance}
         onResetInstance={handleResetInstance}
         onFocusNode={focusNode}
+        onExportSelection={handleExportSelection}
+        onCopyAsSvg={handleCopyAsSvg}
         onDuplicate={() => {
           const { doc: nextDoc, newIds } = duplicateNodesInDoc(
             doc,

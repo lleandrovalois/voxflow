@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlignLeft,
   AlignCenter,
@@ -30,6 +30,8 @@ import {
   Diamond,
   Unlink,
   RotateCcw,
+  Download,
+  Code2,
 } from 'lucide-react';
 import {
   AutoLayoutAlign,
@@ -52,6 +54,7 @@ import {
 } from '../../utils/autoLayoutEngine';
 import { canApplyBoolean } from '../../utils/vectorEngine';
 import { getVariantsForComponent } from '../../utils/componentEngine';
+import type { ExportFormat, ExportScale } from '../../utils/designExporter';
 
 interface DesignInspectorPanelProps {
   doc: DesignDocument;
@@ -74,6 +77,8 @@ interface DesignInspectorPanelProps {
   onDetachInstance: (instanceId: string) => void;
   onResetInstance: (instanceId: string) => void;
   onFocusNode: (nodeId: string) => void;
+  onExportSelection: (format: ExportFormat, scale: ExportScale) => void;
+  onCopyAsSvg: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onCreateFramePreset: (preset: FramePreset) => void;
@@ -128,6 +133,8 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
   onDetachInstance,
   onResetInstance,
   onFocusNode,
+  onExportSelection,
+  onCopyAsSvg,
   onDuplicate,
   onDelete,
   onCreateFramePreset,
@@ -136,6 +143,9 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
   const selectedNodes = Array.from(selectedIds)
     .map((id) => doc.nodes[id])
     .filter((n): n is DesignNode => Boolean(n));
+
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('png');
+  const [exportScale, setExportScale] = useState<ExportScale>(2);
 
   const single = selectedNodes.length === 1 ? selectedNodes[0] : null;
   const multi = selectedNodes.length > 1;
@@ -1480,6 +1490,61 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
               <span>Desagrupar</span>
             </button>
           )}
+        </div>
+
+        {/* Export Section (PNG 1x/2x/3x, SVG, PDF + Copy as SVG) */}
+        <div className="space-y-2 border-t border-slate-800/80 pt-3">
+          <div className="flex items-center gap-1.5">
+            <Download className="h-3.5 w-3.5 text-emerald-400" />
+            <p className="text-[11px] font-semibold text-slate-300">Exportar</p>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <select
+              value={exportFormat}
+              onChange={(e) => setExportFormat(e.target.value as ExportFormat)}
+              className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs font-semibold text-slate-200 outline-none focus:border-emerald-500"
+            >
+              <option value="png">PNG</option>
+              <option value="svg">SVG</option>
+              <option value="pdf">PDF</option>
+            </select>
+            {exportFormat === 'png' ? (
+              <select
+                value={exportScale}
+                onChange={(e) =>
+                  setExportScale(Number(e.target.value) as ExportScale)
+                }
+                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs font-mono text-slate-200 outline-none focus:border-emerald-500"
+              >
+                <option value={1}>1x</option>
+                <option value={2}>2x</option>
+                <option value={3}>3x</option>
+              </select>
+            ) : (
+              <div className="flex items-center justify-center rounded-lg border border-slate-800/70 bg-slate-900/40 text-[10px] font-mono text-slate-500">
+                {exportFormat === 'svg' ? 'Vetorial' : 'Documento'}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onExportSelection(exportFormat, exportScale)}
+            className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 py-1.5 text-xs font-bold text-white shadow-md shadow-emerald-600/20 transition-colors cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>
+              Exportar {exportFormat.toUpperCase()}
+              {exportFormat === 'png' ? ` (${exportScale}x)` : ''}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onCopyAsSvg}
+            className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 py-1.5 text-[11px] font-semibold text-slate-300 transition-colors cursor-pointer"
+          >
+            <Code2 className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Copiar como SVG</span>
+          </button>
         </div>
       </div>
     </aside>
