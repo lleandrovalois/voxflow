@@ -19,6 +19,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   Tags,
+  PenTool,
 } from 'lucide-react';
 import {
   EDGE_KIND_CONFIG,
@@ -41,6 +42,7 @@ interface FlowCanvasProps {
   edges: FlowEdge[];
   onMoveScreens: (updates: { id: string; x: number; y: number }[]) => void;
   onOpenScreenEditor: (screenId: string, initialTab?: 'hotspots' | 'comments') => void;
+  onEditScreenDesign?: (screenId: string) => void;
   onStartFromScreen: (screenId: string) => void;
   onDeleteScreen: (screenId: string) => void;
   onSetStartScreen: (screenId: string) => void;
@@ -68,6 +70,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   edges,
   onMoveScreens,
   onOpenScreenEditor,
+  onEditScreenDesign,
   onStartFromScreen,
   onDeleteScreen,
   onSetStartScreen,
@@ -1061,6 +1064,26 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1 opacity-75 group-hover:opacity-100">
+                  {onEditScreenDesign && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditScreenDesign(screen.id);
+                      }}
+                      className={`p-1 rounded-md hover:bg-indigo-500/20 hover:text-indigo-300 transition-colors cursor-pointer ${
+                        screen.designFrameId ? 'text-indigo-400' : ''
+                      }`}
+                      title={
+                        screen.designFrameId
+                          ? 'Editar Frame no Estúdio Design'
+                          : 'Converter print em Frame editável no Estúdio Design'
+                      }
+                    >
+                      <PenTool className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   {!screen.isStart && (
                     <button
                       type="button"

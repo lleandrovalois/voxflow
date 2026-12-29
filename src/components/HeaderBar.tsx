@@ -12,12 +12,16 @@ import {
   Check,
   Pencil,
   Building2,
+  GitBranch,
+  PenTool,
 } from 'lucide-react';
 import { ProtoProject } from '../types/project';
 import { hasCompanyData } from '../storage/db';
 
 interface HeaderBarProps {
   project: ProtoProject;
+  workspaceMode: 'flow' | 'design';
+  onChangeWorkspaceMode: (mode: 'flow' | 'design') => void;
   onRenameProject: (newName: string) => void;
   onOpenProjects: () => void;
   onOpenCompanySettings: () => void;
@@ -32,6 +36,8 @@ interface HeaderBarProps {
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
   project,
+  workspaceMode,
+  onChangeWorkspaceMode,
   onRenameProject,
   onOpenProjects,
   onOpenCompanySettings,
@@ -145,45 +151,82 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         )}
       </div>
 
-      {/* Center: Homologation Status Summary */}
-      {total > 0 && (
+      {/* Center: Mode Switcher (Fluxo / Design) + Homologation Status Summary */}
+      <div className="flex items-center gap-3 shrink-0">
         <div
-          className="hidden xl:flex items-center gap-3 rounded-xl border border-slate-800/90 bg-slate-900/70 px-3.5 py-1.5"
-          title="Progresso de homologação das telas"
+          className="flex items-center rounded-xl border border-slate-800 bg-slate-900/90 p-1"
+          role="tablist"
+          aria-label="Modo de trabalho"
         >
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-semibold text-emerald-400">
-              {approved}/{total}
-            </span>
-            <span className="text-slate-400">aprovadas</span>
-          </div>
-          <div className="w-28 h-2 rounded-full bg-slate-800 overflow-hidden flex">
-            {approved > 0 && (
-              <div
-                className="bg-emerald-500 h-full transition-all"
-                style={{ width: `${(approved / total) * 100}%` }}
-              />
-            )}
-            {inReview > 0 && (
-              <div
-                className="bg-amber-400 h-full transition-all"
-                style={{ width: `${(inReview / total) * 100}%` }}
-              />
-            )}
-            {changes > 0 && (
-              <div
-                className="bg-rose-500 h-full transition-all"
-                style={{ width: `${(changes / total) * 100}%` }}
-              />
-            )}
-          </div>
-          {changes > 0 && (
-            <span className="text-[11px] font-medium text-rose-400">
-              {changes} {changes === 1 ? 'ajuste' : 'ajustes'}
-            </span>
-          )}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceMode === 'flow'}
+            onClick={() => onChangeWorkspaceMode('flow')}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+              workspaceMode === 'flow'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <GitBranch className="h-3.5 w-3.5" />
+            <span>Fluxo</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceMode === 'design'}
+            onClick={() => onChangeWorkspaceMode('design')}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+              workspaceMode === 'design'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <PenTool className="h-3.5 w-3.5" />
+            <span>Design</span>
+          </button>
         </div>
-      )}
+
+        {total > 0 && (
+          <div
+            className="hidden 2xl:flex items-center gap-3 rounded-xl border border-slate-800/90 bg-slate-900/70 px-3.5 py-1.5"
+            title="Progresso de homologação das telas"
+          >
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-semibold text-emerald-400">
+                {approved}/{total}
+              </span>
+              <span className="text-slate-400">aprovadas</span>
+            </div>
+            <div className="w-24 h-2 rounded-full bg-slate-800 overflow-hidden flex">
+              {approved > 0 && (
+                <div
+                  className="bg-emerald-500 h-full transition-all"
+                  style={{ width: `${(approved / total) * 100}%` }}
+                />
+              )}
+              {inReview > 0 && (
+                <div
+                  className="bg-amber-400 h-full transition-all"
+                  style={{ width: `${(inReview / total) * 100}%` }}
+                />
+              )}
+              {changes > 0 && (
+                <div
+                  className="bg-rose-500 h-full transition-all"
+                  style={{ width: `${(changes / total) * 100}%` }}
+                />
+              )}
+            </div>
+            {changes > 0 && (
+              <span className="text-[11px] font-medium text-rose-400">
+                {changes} {changes === 1 ? 'ajuste' : 'ajustes'}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Right: Actions */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

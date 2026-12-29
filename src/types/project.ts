@@ -1,3 +1,5 @@
+import type { DesignDocument } from './design';
+
 export type HomologationStatus =
   | 'pending'
   | 'in_review'
@@ -46,6 +48,8 @@ export interface ScreenNode {
   isStart?: boolean;
   hotspots: Hotspot[];
   comments: CommentPin[];
+  /** Links this screen to a top-level Frame in the unified Design Studio */
+  designFrameId?: string;
   updatedAt: string;
 }
 
@@ -78,6 +82,8 @@ export interface ProtoProject {
   company?: CompanyInfo;
   screens: ScreenNode[];
   edges: FlowEdge[];
+  /** Unified Figma-style vector & UI design document */
+  design?: DesignDocument;
   createdAt: string;
   updatedAt: string;
 }

@@ -22,11 +22,19 @@ import { generateId, readImageFile } from './utils/imageHelpers';
 import { autoLayoutScreens, CARD_WIDTH } from './utils/layout';
 import { HeaderBar } from './components/HeaderBar';
 import { FlowCanvas } from './components/FlowCanvas';
+import { DesignStudio } from './components/design/DesignStudio';
 import { ScreenEditorModal } from './components/ScreenEditorModal';
 import { PresentationMode } from './components/PresentationMode';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { ExportPdfModal } from './components/ExportPdfModal';
 import { CompanySettingsModal } from './components/CompanySettingsModal';
+import { createEmptyDesignDocument, DesignDocument } from './types/design';
+import {
+  addNodeToDoc,
+  createDesignNode,
+  getTopLevelFrames,
+} from './utils/designHelpers';
+import { renderFrameToDataUrl } from './utils/frameRenderer';
 
 /**
  * Keeps hotspot-backed FlowEdges automatically synchronized whenever a screen's hotspots change.
@@ -117,6 +125,8 @@ export default function App() {
   const [projects, setProjects] = useState<ProtoProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [workspaceMode, setWorkspaceMode] = useState<'flow' | 'design'>('flow');
+  const [focusFrameId, setFocusFrameId] = useState<string | null>(null);
 
   const [editingScreen, setEditingScreen] = useState<{
     screenId: string;
@@ -134,6 +144,8 @@ export default function App() {
 
   const saveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const frameSyncTimerRef = useRef<number | null>(null);
+  const frameSyncSeqRef = useRef(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -280,10 +292,216 @@ export default function App() {
     [mutateActiveProject, showToast]
   );
 
-  // Global Ctrl+V clipboard screenshot paste on the canvas!
+  // Sync top-level Design Frames into VoxFlow ScreenNodes (debounced for 60fps dragging)
+  const scheduleFrameSync = useCallback(
+    (designDoc: DesignDocument) => {
+      if (frameSyncTimerRef.current) {
+        window.clearTimeout(frameSyncTimerRef.current);
+      }
+      const seq = ++frameSyncSeqRef.current;
+      frameSyncTimerRef.current = window.setTimeout(async () => {
+        const topFrames = getTopLevelFrames(designDoc);
+        const renderedList = await Promise.all(
+          topFrames.map(async (frame) => {
+            const rendered = await renderFrameToDataUrl(designDoc, frame.id);
+            return rendered ? { frame, rendered } : null;
+          })
+        );
+        if (seq !== frameSyncSeqRef.current) return;
+
+        const validRendered = renderedList.filter(
+          (item): item is NonNullable<typeof item> => item !== null
+        );
+        const activeFrameIds = new Set(validRendered.map((r) => r.frame.id));
+        const now = new Date().toISOString();
+
+        mutateActiveProject((proj) => {
+          const existingByFrameId = new Map<string, ScreenNode>();
+          proj.screens.forEach((s) => {
+            if (s.designFrameId) existingByFrameId.set(s.designFrameId, s);
+          });
+
+          const removedScreenIds = new Set<string>();
+          const retainedScreens: ScreenNode[] = [];
+
+          for (const s of proj.screens) {
+            if (s.designFrameId && !activeFrameIds.has(s.designFrameId)) {
+              removedScreenIds.add(s.id);
+            } else {
+              retainedScreens.push(s);
+            }
+          }
+
+          let rightmostX = 80;
+          let rightmostY = 120;
+          if (retainedScreens.length > 0) {
+            const rightmost = retainedScreens.reduce(
+              (acc, s) => (s.x > acc.x ? s : acc),
+              retainedScreens[0]
+            );
+            rightmostX = rightmost.x + CARD_WIDTH + 130;
+            rightmostY = rightmost.y;
+          }
+
+          const updatedScreens = [...retainedScreens];
+          let addedCount = 0;
+
+          for (const { frame, rendered } of validRendered) {
+            const existing = existingByFrameId.get(frame.id);
+            if (existing) {
+              const idx = updatedScreens.findIndex((s) => s.id === existing.id);
+              if (idx !== -1) {
+                updatedScreens[idx] = {
+                  ...updatedScreens[idx],
+                  title: frame.name,
+                  imageDataUrl: rendered.dataUrl,
+                  imageWidth: rendered.width,
+                  imageHeight: rendered.height,
+                  updatedAt: now,
+                };
+              }
+            } else {
+              updatedScreens.push({
+                id: generateId('scr'),
+                title: frame.name,
+                description: 'Criado no Estúdio Design',
+                imageDataUrl: rendered.dataUrl,
+                imageWidth: rendered.width,
+                imageHeight: rendered.height,
+                x: Math.round(rightmostX + addedCount * (CARD_WIDTH + 110)),
+                y: Math.round(rightmostY),
+                status: 'pending',
+                isStart: updatedScreens.length === 0,
+                hotspots: [],
+                comments: [],
+                designFrameId: frame.id,
+                updatedAt: now,
+              });
+              addedCount++;
+            }
+          }
+
+          if (
+            updatedScreens.length > 0 &&
+            !updatedScreens.some((s) => s.isStart)
+          ) {
+            updatedScreens[0] = { ...updatedScreens[0], isStart: true };
+          }
+
+          const cleanedScreens =
+            removedScreenIds.size > 0
+              ? updatedScreens.map((s) => ({
+                  ...s,
+                  hotspots: s.hotspots.filter(
+                    (h) => !removedScreenIds.has(h.targetScreenId)
+                  ),
+                }))
+              : updatedScreens;
+
+          const cleanedEdges =
+            removedScreenIds.size > 0
+              ? proj.edges.filter(
+                  (e) =>
+                    !removedScreenIds.has(e.sourceScreenId) &&
+                    !removedScreenIds.has(e.targetScreenId)
+                )
+              : proj.edges;
+
+          return {
+            ...proj,
+            screens: cleanedScreens,
+            edges: cleanedEdges,
+          };
+        });
+      }, 320);
+    },
+    [mutateActiveProject]
+  );
+
+  const handleDesignChange = useCallback(
+    (nextDoc: DesignDocument) => {
+      mutateActiveProject((p) => ({ ...p, design: nextDoc }));
+      scheduleFrameSync(nextDoc);
+    },
+    [mutateActiveProject, scheduleFrameSync]
+  );
+
+  const handleEditScreenDesign = useCallback(
+    (screenId: string) => {
+      if (!activeProject) return;
+      const screen = activeProject.screens.find((s) => s.id === screenId);
+      if (!screen) return;
+
+      const currentDoc = activeProject.design ?? createEmptyDesignDocument();
+      if (screen.designFrameId && currentDoc.nodes[screen.designFrameId]) {
+        setFocusFrameId(screen.designFrameId);
+        setWorkspaceMode('design');
+        return;
+      }
+
+      // Convert screenshot screen into a Figma Frame with the screenshot as an Image layer
+      let nextX = 80;
+      let nextY = 80;
+      if (currentDoc.rootIds.length > 0) {
+        let maxRight = -Infinity;
+        for (const rid of currentDoc.rootIds) {
+          const n = currentDoc.nodes[rid];
+          if (n && n.x + n.width > maxRight) {
+            maxRight = n.x + n.width;
+            nextY = n.y;
+          }
+        }
+        if (Number.isFinite(maxRight)) nextX = Math.round(maxRight + 100);
+      }
+
+      const w = Math.max(200, Math.round(screen.imageWidth || 393));
+      const h = Math.max(200, Math.round(screen.imageHeight || 852));
+
+      const frame = createDesignNode(currentDoc, 'frame', {
+        name: screen.title,
+        x: nextX,
+        y: nextY,
+        width: w,
+        height: h,
+        fill: '#ffffff',
+        clipContent: true,
+      });
+
+      let nextDoc = addNodeToDoc(currentDoc, frame);
+      if (screen.imageDataUrl) {
+        const bgImage = createDesignNode(nextDoc, 'image', {
+          name: `${screen.title} (Print)`,
+          parentId: frame.id,
+          x: 0,
+          y: 0,
+          width: w,
+          height: h,
+          cornerRadius: 0,
+          imageDataUrl: screen.imageDataUrl,
+          imageFit: 'fill',
+        });
+        nextDoc = addNodeToDoc(nextDoc, bgImage);
+      }
+
+      mutateActiveProject((p) => ({
+        ...p,
+        design: nextDoc,
+        screens: p.screens.map((s) =>
+          s.id === screen.id ? { ...s, designFrameId: frame.id } : s
+        ),
+      }));
+      setFocusFrameId(frame.id);
+      setWorkspaceMode('design');
+      showToast(`"${screen.title}" aberto no Estúdio Design!`);
+    },
+    [activeProject, mutateActiveProject, showToast]
+  );
+
+  // Global Ctrl+V clipboard screenshot paste on the Flow canvas!
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
       if (
+        workspaceMode !== 'flow' ||
         editingScreen ||
         presenting.active ||
         showProjectsModal ||
@@ -322,6 +540,7 @@ export default function App() {
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
   }, [
+    workspaceMode,
     editingScreen,
     handleAddScreens,
     presenting.active,
@@ -449,6 +668,8 @@ export default function App() {
     <div className="h-screen w-screen flex flex-col bg-slate-950 overflow-hidden">
       <HeaderBar
         project={activeProject}
+        workspaceMode={workspaceMode}
+        onChangeWorkspaceMode={setWorkspaceMode}
         onRenameProject={(name) =>
           mutateActiveProject((p) => ({ ...p, name }))
         }
@@ -476,6 +697,18 @@ export default function App() {
       />
 
       <CanvasErrorBoundary>
+        {workspaceMode === 'design' ? (
+          <DesignStudio
+            doc={activeProject.design ?? createEmptyDesignDocument()}
+            focusFrameId={focusFrameId}
+            onChangeDoc={handleDesignChange}
+            onOpenInFlow={() => {
+              setWorkspaceMode('flow');
+              setTimeout(() => setFitTrigger((n) => n + 1), 60);
+            }}
+            onToast={showToast}
+          />
+        ) : (
         <FlowCanvas
         screens={activeProject.screens}
         edges={activeProject.edges}
@@ -495,6 +728,7 @@ export default function App() {
         onOpenScreenEditor={(screenId, tab) =>
           setEditingScreen({ screenId, tab })
         }
+        onEditScreenDesign={handleEditScreenDesign}
         onStartFromScreen={(screenId) =>
           setPresenting({ active: true, startScreenId: screenId })
         }
@@ -609,6 +843,7 @@ export default function App() {
         onDropFiles={handleAddScreens}
         onLoadDemo={handleCreateDemo}
       />
+        )}
       </CanvasErrorBoundary>
 
       {/* Screen Studio Modal (Hotspots, Comment Pins, Details) */}
