@@ -23,6 +23,43 @@ export type DesignTool =
   | 'text'
   | 'image';
 
+export type AutoLayoutDirection = 'horizontal' | 'vertical';
+export type SizingMode = 'fixed' | 'hug' | 'fill';
+export type AutoLayoutAlign = 'start' | 'center' | 'end' | 'space-between';
+export type AutoLayoutCrossAlign = 'start' | 'center' | 'end' | 'stretch';
+
+export interface AutoLayoutConfig {
+  enabled: boolean;
+  direction: AutoLayoutDirection;
+  gap: number;
+  paddingTop: number;
+  paddingRight: number;
+  paddingBottom: number;
+  paddingLeft: number;
+  primaryAxisAlign: AutoLayoutAlign;
+  counterAxisAlign: AutoLayoutCrossAlign;
+  wrap?: boolean;
+}
+
+export type HorizontalConstraint =
+  | 'left'
+  | 'right'
+  | 'left-right'
+  | 'center'
+  | 'scale';
+
+export type VerticalConstraint =
+  | 'top'
+  | 'bottom'
+  | 'top-bottom'
+  | 'center'
+  | 'scale';
+
+export interface ConstraintsConfig {
+  horizontal: HorizontalConstraint;
+  vertical: VerticalConstraint;
+}
+
 export interface NodeShadow {
   enabled: boolean;
   x: number;
@@ -74,6 +111,16 @@ export interface DesignNode {
   /** Image-specific */
   imageDataUrl?: string;
   imageFit?: 'cover' | 'contain' | 'fill';
+
+  /** Auto Layout (for frames) */
+  autoLayout?: AutoLayoutConfig;
+  /** Resizing behavior on horizontal & vertical axes */
+  layoutSizingHorizontal?: SizingMode;
+  layoutSizingVertical?: SizingMode;
+  /** When true, ignores parent Auto Layout flow and uses Constraints */
+  layoutAbsolute?: boolean;
+  /** Pinning & scaling behavior when parent Frame is resized */
+  constraints?: ConstraintsConfig;
 }
 
 export interface DesignDocument {

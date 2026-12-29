@@ -29,6 +29,13 @@ import {
   ungroupNodeInDoc,
   updateNodesInDoc,
 } from '../../utils/designHelpers';
+import {
+  applyConstraintsOnResize,
+  isAutoLayoutFrame,
+  reorderChildInAutoLayout,
+  runAutoLayout,
+  toggleOrWrapAutoLayout,
+} from '../../utils/autoLayoutEngine';
 import { readImageFile } from '../../utils/imageHelpers';
 import { DesignToolbar } from './DesignToolbar';
 import { DesignLayersPanel } from './DesignLayersPanel';
@@ -149,15 +156,50 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     baseSelected: Set<string>;
   } | null>(null);
 
-  // Commit a discrete document mutation with Undo support
+  // Commit a discrete document mutation with Undo support + Auto Layout resolution
   const commitDoc = useCallback(
     (nextDoc: DesignDocument) => {
-      if (nextDoc === docRef.current) return;
+      const resolved = runAutoLayout(nextDoc);
+      if (resolved === docRef.current) return;
       setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), docRef.current]);
       setFuture([]);
-      onChangeDoc(nextDoc);
+      onChangeDoc(resolved);
     },
     [onChangeDoc]
+  );
+
+  const handleToggleAutoLayout = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    const { doc: nextDoc, nextSelectedIds, message } = toggleOrWrapAutoLayout(
+      docRef.current,
+      Array.from(selectedIds)
+    );
+    commitDoc(nextDoc);
+    if (nextSelectedIds.length > 0) {
+      setSelectedIds(new Set(nextSelectedIds));
+    }
+    if (message) onToast(message);
+  }, [commitDoc, onToast, selectedIds]);
+
+  const handleResizeNodeWithConstraints = useCallback(
+    (nodeId: string, width: number, height: number) => {
+      const cur = docRef.current;
+      const node = cur.nodes[nodeId];
+      if (!node) return;
+      const oldW = node.width;
+      const oldH = node.height;
+      let nextDoc = updateNodesInDoc(cur, {
+        [nodeId]: {
+          width,
+          height,
+          ...(width !== oldW ? { layoutSizingHorizontal: 'fixed' } : {}),
+          ...(height !== oldH ? { layoutSizingVertical: 'fixed' } : {}),
+        },
+      });
+      nextDoc = applyConstraintsOnResize(nextDoc, nodeId, oldW, oldH, width, height);
+      commitDoc(nextDoc);
+    },
+    [commitDoc]
   );
 
   const handleUndo = useCallback(() => {
@@ -561,6 +603,13 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         return;
       }
 
+      // Shift+A: Toggle or Wrap Auto Layout
+      if (!mod && e.shiftKey && key === 'a') {
+        e.preventDefault();
+        handleToggleAutoLayout();
+        return;
+      }
+
       // Zoom shortcuts
       if (e.shiftKey && e.key === '!') {
         e.preventDefault();
@@ -599,7 +648,16 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [commitDoc, editingTextId, fitAll, handleRedo, handleUndo, onToast, selectedIds]);
+  }, [
+    commitDoc,
+    editingTextId,
+    fitAll,
+    handleRedo,
+    handleToggleAutoLayout,
+    handleUndo,
+    onToast,
+    selectedIds,
+  ]);
 
   // Clipboard image paste into Design Canvas
   useEffect(() => {
@@ -922,6 +980,14 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         const scaleY = newH / Math.max(1, b.height);
 
         const patches: Record<string, Partial<DesignNode>> = {};
+        const resizedFrames: {
+          id: string;
+          oldW: number;
+          oldH: number;
+          newW: number;
+          newH: number;
+        }[] = [];
+
         for (const orig of r.origins) {
           const relX = orig.absX - b.x;
           const relY = orig.absY - b.y;
@@ -929,14 +995,39 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
           const targetAbsY = top + relY * scaleY;
           const deltaX = targetAbsX - orig.absX;
           const deltaY = targetAbsY - orig.absY;
+          const nextW = Math.max(2, Math.round(orig.width * scaleX));
+          const nextH = Math.max(2, Math.round(orig.height * scaleY));
           patches[orig.id] = {
             x: Math.round(orig.x + deltaX),
             y: Math.round(orig.y + deltaY),
-            width: Math.max(2, Math.round(orig.width * scaleX)),
-            height: Math.max(2, Math.round(orig.height * scaleY)),
+            width: nextW,
+            height: nextH,
+            ...(nextW !== orig.width ? { layoutSizingHorizontal: 'fixed' } : {}),
+            ...(nextH !== orig.height ? { layoutSizingVertical: 'fixed' } : {}),
           };
+          if (r.snapshot.nodes[orig.id]?.type === 'frame') {
+            resizedFrames.push({
+              id: orig.id,
+              oldW: orig.width,
+              oldH: orig.height,
+              newW: nextW,
+              newH: nextH,
+            });
+          }
         }
-        onChangeDoc(updateNodesInDoc(r.snapshot, patches));
+
+        let nextDoc = updateNodesInDoc(r.snapshot, patches);
+        for (const rf of resizedFrames) {
+          nextDoc = applyConstraintsOnResize(
+            nextDoc,
+            rf.id,
+            rf.oldW,
+            rf.oldH,
+            rf.newW,
+            rf.newH
+          );
+        }
+        onChangeDoc(runAutoLayout(nextDoc));
         return;
       }
 
@@ -1010,7 +1101,20 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
             if (node.parentId !== targetParentId) {
               finalDoc = reparentNodeInDoc(finalDoc, orig.id, targetParentId);
             }
+            if (
+              targetParentId &&
+              isAutoLayoutFrame(finalDoc.nodes[targetParentId]) &&
+              !finalDoc.nodes[orig.id]?.layoutAbsolute
+            ) {
+              finalDoc = reorderChildInAutoLayout(
+                finalDoc,
+                targetParentId,
+                orig.id,
+                center
+              );
+            }
           }
+          finalDoc = runAutoLayout(finalDoc);
           setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), m.snapshot]);
           setFuture([]);
           onChangeDoc(finalDoc);
@@ -1199,6 +1303,11 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
               }`}
             >
               <span>{node.name}</span>
+              {node.autoLayout?.enabled && (
+                <span className="rounded bg-sky-500/20 border border-sky-400/40 px-1 py-px text-[9px] font-bold text-sky-300">
+                  AL
+                </span>
+              )}
               <span className="text-[10px] font-mono opacity-60">
                 {Math.round(node.width)}×{Math.round(node.height)}
               </span>
@@ -1844,6 +1953,8 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
             setSelectedIds(new Set(releasedIds));
           }
         }}
+        onToggleAutoLayout={handleToggleAutoLayout}
+        onResizeNodeWithConstraints={handleResizeNodeWithConstraints}
         onDuplicate={() => {
           const { doc: nextDoc, newIds } = duplicateNodesInDoc(
             doc,

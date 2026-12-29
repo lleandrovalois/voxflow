@@ -18,11 +18,12 @@ import {
   Folder,
   Plus,
   Layers,
+  Columns3,
+  Rows3,
 } from 'lucide-react';
 import {
   DesignDocument,
   DesignNode,
-  DesignNodeType,
   FRAME_PRESETS,
   FramePreset,
 } from '../../types/design';
@@ -38,9 +39,16 @@ interface DesignLayersPanelProps {
   onFocusNode: (id: string) => void;
 }
 
-function getNodeIcon(type: DesignNodeType) {
+function getNodeIcon(node: DesignNode) {
   const cls = 'h-3.5 w-3.5 shrink-0';
-  switch (type) {
+  if (node.type === 'frame' && node.autoLayout?.enabled) {
+    return node.autoLayout.direction === 'horizontal' ? (
+      <Columns3 className={`${cls} text-sky-400`} />
+    ) : (
+      <Rows3 className={`${cls} text-sky-400`} />
+    );
+  }
+  switch (node.type) {
     case 'frame':
       return <Frame className={`${cls} text-indigo-400`} />;
     case 'rectangle':
@@ -132,7 +140,7 @@ export const DesignLayersPanel: React.FC<DesignLayersPanelProps> = ({
               )}
             </button>
 
-            {getNodeIcon(node.type)}
+            {getNodeIcon(node)}
 
             {editingId === id ? (
               <input

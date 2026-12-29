@@ -18,14 +18,31 @@ import {
   ExternalLink,
   Sparkles,
   CheckCircle2,
+  ArrowRight,
+  ArrowDown,
+  WrapText,
+  Plus,
+  Minus,
+  Pin,
 } from 'lucide-react';
 import {
+  AutoLayoutAlign,
+  AutoLayoutConfig,
+  AutoLayoutCrossAlign,
+  ConstraintsConfig,
   DEFAULT_SWATCHES,
   DesignDocument,
   DesignNode,
   FRAME_PRESETS,
   FramePreset,
+  HorizontalConstraint,
+  SizingMode,
+  VerticalConstraint,
 } from '../../types/design';
+import {
+  isAutoLayoutFrame,
+  isControlledByAutoLayout,
+} from '../../utils/autoLayoutEngine';
 
 interface DesignInspectorPanelProps {
   doc: DesignDocument;
@@ -37,6 +54,8 @@ interface DesignInspectorPanelProps {
   onReorderZ: (direction: 'front' | 'back' | 'forward' | 'backward') => void;
   onGroup: () => void;
   onUngroup: () => void;
+  onToggleAutoLayout: () => void;
+  onResizeNodeWithConstraints: (nodeId: string, width: number, height: number) => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onCreateFramePreset: (preset: FramePreset) => void;
@@ -80,6 +99,8 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
   onReorderZ,
   onGroup,
   onUngroup,
+  onToggleAutoLayout,
+  onResizeNodeWithConstraints,
   onDuplicate,
   onDelete,
   onCreateFramePreset,
@@ -162,6 +183,7 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
               ['T / I', 'Texto / Imagem'],
               ['Ctrl+D', 'Duplicar seleção'],
               ['Ctrl+G', 'Agrupar / Desagrupar'],
+              ['Shift+A', 'Auto Layout (ativar/agrupar)'],
               ['Ctrl+Z / Y', 'Desfazer / Refazer'],
               ['Shift+1', 'Enquadrar tudo'],
             ].map(([k, desc]) => (
@@ -185,6 +207,26 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
   const isTopFrame = single?.type === 'frame' && single.parentId === null;
   const canGroup = multi;
   const canUngroup = single?.type === 'group';
+  const parentNode = single?.parentId ? doc.nodes[single.parentId] : null;
+  const parentHasAL = isAutoLayoutFrame(parentNode);
+  const controlledByAL = single ? isControlledByAutoLayout(doc, single.id) : false;
+  const showConstraints = Boolean(single && parentNode?.type === 'frame' && !controlledByAL);
+
+  const updateAutoLayout = (patch: Partial<AutoLayoutConfig>) => {
+    if (!single || !single.autoLayout) return;
+    patchSelected({
+      autoLayout: { ...single.autoLayout, ...patch },
+    });
+  };
+
+  const updateConstraints = (patch: Partial<ConstraintsConfig>) => {
+    if (!single) return;
+    const current: ConstraintsConfig = single.constraints ?? {
+      horizontal: 'left',
+      vertical: 'top',
+    };
+    patchSelected({ constraints: { ...current, ...patch } });
+  };
 
   return (
     <aside className="w-64 shrink-0 border-l border-slate-800/90 bg-slate-950/95 flex flex-col overflow-y-auto z-20 select-none">
@@ -331,13 +373,33 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
                 label="W"
                 value={single.width}
                 min={1}
-                onChange={(width) => patchSelected({ width: Math.max(1, width) })}
+                onChange={(width) => {
+                  const nextW = Math.max(1, width);
+                  if (single.type === 'frame') {
+                    onResizeNodeWithConstraints(single.id, nextW, single.height);
+                  } else {
+                    patchSelected({
+                      width: nextW,
+                      layoutSizingHorizontal: 'fixed',
+                    });
+                  }
+                }}
               />
               <NumberField
                 label="H"
                 value={single.height}
                 min={1}
-                onChange={(height) => patchSelected({ height: Math.max(1, height) })}
+                onChange={(height) => {
+                  const nextH = Math.max(1, height);
+                  if (single.type === 'frame') {
+                    onResizeNodeWithConstraints(single.id, single.width, nextH);
+                  } else {
+                    patchSelected({
+                      height: nextH,
+                      layoutSizingVertical: 'fixed',
+                    });
+                  }
+                }}
               />
               <NumberField
                 label="°"
@@ -373,6 +435,435 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
                 />
               </label>
             )}
+          </div>
+        )}
+
+        {/* Auto Layout Section */}
+        <div className="space-y-2.5 border-t border-slate-800/80 pt-3">
+          <div className="flex items-center justify-between">
+            <p className="text-[11px] font-semibold text-slate-400">
+              Auto Layout
+            </p>
+            <button
+              type="button"
+              onClick={onToggleAutoLayout}
+              title="Ativar/Desativar Auto Layout (Shift+A)"
+              className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 hover:bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-sky-400 cursor-pointer"
+            >
+              {single?.autoLayout?.enabled ? (
+                <>
+                  <Minus className="h-3 w-3" />
+                  <span>Remover</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="h-3 w-3" />
+                  <span>Shift+A</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {single?.type === 'frame' && single.autoLayout?.enabled && (
+            <div className="space-y-2.5">
+              {/* Direction + Wrap */}
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateAutoLayout({ direction: 'horizontal', wrap: false })
+                  }
+                  title="Horizontal"
+                  className={`flex items-center justify-center py-1.5 rounded-lg border text-xs cursor-pointer ${
+                    single.autoLayout.direction === 'horizontal' &&
+                    !single.autoLayout.wrap
+                      ? 'border-sky-500 bg-sky-500/20 text-sky-300'
+                      : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateAutoLayout({ direction: 'vertical', wrap: false })
+                  }
+                  title="Vertical"
+                  className={`flex items-center justify-center py-1.5 rounded-lg border text-xs cursor-pointer ${
+                    single.autoLayout.direction === 'vertical' &&
+                    !single.autoLayout.wrap
+                      ? 'border-sky-500 bg-sky-500/20 text-sky-300'
+                      : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <ArrowDown className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateAutoLayout({
+                      direction: 'horizontal',
+                      wrap: !single.autoLayout?.wrap,
+                    })
+                  }
+                  title="Quebrar linha (Wrap)"
+                  className={`flex items-center justify-center py-1.5 rounded-lg border text-xs cursor-pointer ${
+                    single.autoLayout.wrap
+                      ? 'border-sky-500 bg-sky-500/20 text-sky-300'
+                      : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <WrapText className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* 3x3 Figma Alignment Grid + Gap */}
+              <div className="flex items-start gap-2">
+                <div
+                  className="grid grid-cols-3 gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-1 shrink-0"
+                  title="Alinhamento dos itens"
+                >
+                  {(
+                    [
+                      ['start', 'start'],
+                      ['center', 'start'],
+                      ['end', 'start'],
+                      ['start', 'center'],
+                      ['center', 'center'],
+                      ['end', 'center'],
+                      ['start', 'end'],
+                      ['center', 'end'],
+                      ['end', 'end'],
+                    ] as [AutoLayoutAlign, AutoLayoutCrossAlign][]
+                  ).map(([colAlign, rowAlign], idx) => {
+                    const isRow = single.autoLayout!.direction === 'horizontal';
+                    const targetPrimary = isRow ? colAlign : (rowAlign as AutoLayoutAlign);
+                    const targetCross = isRow ? rowAlign : (colAlign as AutoLayoutCrossAlign);
+                    const active =
+                      single.autoLayout!.primaryAxisAlign === targetPrimary &&
+                      single.autoLayout!.counterAxisAlign === targetCross;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() =>
+                          updateAutoLayout({
+                            primaryAxisAlign: targetPrimary,
+                            counterAxisAlign: targetCross,
+                          })
+                        }
+                        className={`h-5 w-5 rounded flex items-center justify-center cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-sky-500/30 border border-sky-400'
+                            : 'hover:bg-slate-800'
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            active ? 'bg-sky-300' : 'bg-slate-600'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex-1 space-y-1.5">
+                  <NumberField
+                    label="G"
+                    value={single.autoLayout.gap}
+                    min={0}
+                    onChange={(gap) => updateAutoLayout({ gap: Math.max(0, gap) })}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateAutoLayout({
+                        primaryAxisAlign:
+                          single.autoLayout!.primaryAxisAlign === 'space-between'
+                            ? 'start'
+                            : 'space-between',
+                      })
+                    }
+                    className={`w-full rounded-lg border py-1 text-[10px] font-semibold cursor-pointer ${
+                      single.autoLayout.primaryAxisAlign === 'space-between'
+                        ? 'border-sky-500 bg-sky-500/20 text-sky-300'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Space Between
+                  </button>
+                </div>
+              </div>
+
+              {/* Padding (T, R, B, L) */}
+              <div className="space-y-1">
+                <span className="text-[10px] text-slate-500">Padding (px)</span>
+                <div className="grid grid-cols-2 gap-1">
+                  <NumberField
+                    label="T"
+                    value={single.autoLayout.paddingTop}
+                    min={0}
+                    onChange={(paddingTop) =>
+                      updateAutoLayout({ paddingTop: Math.max(0, paddingTop) })
+                    }
+                  />
+                  <NumberField
+                    label="B"
+                    value={single.autoLayout.paddingBottom}
+                    min={0}
+                    onChange={(paddingBottom) =>
+                      updateAutoLayout({
+                        paddingBottom: Math.max(0, paddingBottom),
+                      })
+                    }
+                  />
+                  <NumberField
+                    label="L"
+                    value={single.autoLayout.paddingLeft}
+                    min={0}
+                    onChange={(paddingLeft) =>
+                      updateAutoLayout({ paddingLeft: Math.max(0, paddingLeft) })
+                    }
+                  />
+                  <NumberField
+                    label="R"
+                    value={single.autoLayout.paddingRight}
+                    min={0}
+                    onChange={(paddingRight) =>
+                      updateAutoLayout({
+                        paddingRight: Math.max(0, paddingRight),
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              {/* Frame Sizing: Fixed / Hug / Fill */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Largura</span>
+                  <select
+                    value={single.layoutSizingHorizontal ?? 'fixed'}
+                    onChange={(e) =>
+                      patchSelected({
+                        layoutSizingHorizontal: e.target.value as SizingMode,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-200 outline-none focus:border-sky-500"
+                  >
+                    <option value="fixed">Fixed</option>
+                    <option value="hug">Hug</option>
+                    {parentHasAL && <option value="fill">Fill</option>}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Altura</span>
+                  <select
+                    value={single.layoutSizingVertical ?? 'fixed'}
+                    onChange={(e) =>
+                      patchSelected({
+                        layoutSizingVertical: e.target.value as SizingMode,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-200 outline-none focus:border-sky-500"
+                  >
+                    <option value="fixed">Fixed</option>
+                    <option value="hug">Hug</option>
+                    {parentHasAL && <option value="fill">Fill</option>}
+                  </select>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* Child inside Auto Layout controls */}
+          {single && parentHasAL && (
+            <div className="space-y-2 rounded-lg border border-slate-800/80 bg-slate-900/50 p-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-semibold text-sky-300">
+                  Filho de Auto Layout
+                </span>
+                <label className="flex items-center gap-1 text-[10px] text-slate-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(single.layoutAbsolute)}
+                    onChange={(e) =>
+                      patchSelected({ layoutAbsolute: e.target.checked })
+                    }
+                    className="accent-sky-500 cursor-pointer"
+                  />
+                  <span>Absoluto</span>
+                </label>
+              </div>
+              {!single.layoutAbsolute && single.type !== 'frame' && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-slate-500">Largura</span>
+                    <select
+                      value={single.layoutSizingHorizontal ?? 'fixed'}
+                      onChange={(e) =>
+                        patchSelected({
+                          layoutSizingHorizontal: e.target.value as SizingMode,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-200 outline-none"
+                    >
+                      <option value="fixed">Fixed</option>
+                      <option value="fill">Fill</option>
+                    </select>
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-slate-500">Altura</span>
+                    <select
+                      value={single.layoutSizingVertical ?? 'fixed'}
+                      onChange={(e) =>
+                        patchSelected({
+                          layoutSizingVertical: e.target.value as SizingMode,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-200 outline-none"
+                    >
+                      <option value="fixed">Fixed</option>
+                      <option value="fill">Fill</option>
+                    </select>
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Constraints Section (for children of a Frame not in AL flow) */}
+        {showConstraints && single && (
+          <div className="space-y-2 border-t border-slate-800/80 pt-3">
+            <div className="flex items-center gap-1.5">
+              <Pin className="h-3 w-3 text-indigo-400" />
+              <p className="text-[11px] font-semibold text-slate-400">
+                Constraints
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5">
+              {/* Interactive Figma-style Constraints Pin Box */}
+              {(() => {
+                const hc = single.constraints?.horizontal ?? 'left';
+                const vc = single.constraints?.vertical ?? 'top';
+                const pinL = hc === 'left' || hc === 'left-right' || hc === 'scale';
+                const pinR = hc === 'right' || hc === 'left-right' || hc === 'scale';
+                const pinT = vc === 'top' || vc === 'top-bottom' || vc === 'scale';
+                const pinB = vc === 'bottom' || vc === 'top-bottom' || vc === 'scale';
+                return (
+                  <div className="relative h-14 w-14 shrink-0 rounded-lg border border-slate-700 bg-slate-900 flex items-center justify-center">
+                    <div className="h-5 w-5 rounded-sm border border-slate-500 bg-slate-800" />
+                    {/* Top pin */}
+                    <button
+                      type="button"
+                      title="Fixar no topo"
+                      onClick={() =>
+                        updateConstraints({
+                          vertical:
+                            vc === 'bottom'
+                              ? 'top-bottom'
+                              : vc === 'top-bottom'
+                              ? 'bottom'
+                              : 'top',
+                        })
+                      }
+                      className={`absolute top-1 left-1/2 -translate-x-1/2 w-0.5 h-3 rounded cursor-pointer ${
+                        pinT ? 'bg-indigo-400' : 'bg-slate-700 hover:bg-slate-500'
+                      }`}
+                    />
+                    {/* Bottom pin */}
+                    <button
+                      type="button"
+                      title="Fixar embaixo"
+                      onClick={() =>
+                        updateConstraints({
+                          vertical:
+                            vc === 'top'
+                              ? 'top-bottom'
+                              : vc === 'top-bottom'
+                              ? 'top'
+                              : 'bottom',
+                        })
+                      }
+                      className={`absolute bottom-1 left-1/2 -translate-x-1/2 w-0.5 h-3 rounded cursor-pointer ${
+                        pinB ? 'bg-indigo-400' : 'bg-slate-700 hover:bg-slate-500'
+                      }`}
+                    />
+                    {/* Left pin */}
+                    <button
+                      type="button"
+                      title="Fixar à esquerda"
+                      onClick={() =>
+                        updateConstraints({
+                          horizontal:
+                            hc === 'right'
+                              ? 'left-right'
+                              : hc === 'left-right'
+                              ? 'right'
+                              : 'left',
+                        })
+                      }
+                      className={`absolute left-1 top-1/2 -translate-y-1/2 h-0.5 w-3 rounded cursor-pointer ${
+                        pinL ? 'bg-indigo-400' : 'bg-slate-700 hover:bg-slate-500'
+                      }`}
+                    />
+                    {/* Right pin */}
+                    <button
+                      type="button"
+                      title="Fixar à direita"
+                      onClick={() =>
+                        updateConstraints({
+                          horizontal:
+                            hc === 'left'
+                              ? 'left-right'
+                              : hc === 'left-right'
+                              ? 'left'
+                              : 'right',
+                        })
+                      }
+                      className={`absolute right-1 top-1/2 -translate-y-1/2 h-0.5 w-3 rounded cursor-pointer ${
+                        pinR ? 'bg-indigo-400' : 'bg-slate-700 hover:bg-slate-500'
+                      }`}
+                    />
+                  </div>
+                );
+              })()}
+
+              <div className="flex-1 space-y-1.5">
+                <select
+                  value={single.constraints?.horizontal ?? 'left'}
+                  onChange={(e) =>
+                    updateConstraints({
+                      horizontal: e.target.value as HorizontalConstraint,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-indigo-500"
+                >
+                  <option value="left">Esquerda</option>
+                  <option value="right">Direita</option>
+                  <option value="left-right">Esq. e Dir.</option>
+                  <option value="center">Centro H</option>
+                  <option value="scale">Escala H</option>
+                </select>
+                <select
+                  value={single.constraints?.vertical ?? 'top'}
+                  onChange={(e) =>
+                    updateConstraints({
+                      vertical: e.target.value as VerticalConstraint,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-indigo-500"
+                >
+                  <option value="top">Topo</option>
+                  <option value="bottom">Base</option>
+                  <option value="top-bottom">Topo e Base</option>
+                  <option value="center">Centro V</option>
+                  <option value="scale">Escala V</option>
+                </select>
+              </div>
+            </div>
           </div>
         )}
 
