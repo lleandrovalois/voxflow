@@ -1,4 +1,4 @@
-# ProtoFlow / VoxFlow
+# VoxFlow
 
 Ferramenta web para criação de apresentações interativas e homologação de protótipos a partir de prints de telas.
 
@@ -10,7 +10,7 @@ Ferramenta web para criação de apresentações interativas e homologação de 
 - **Editor de Tela (Hotspots & Pins):** desenhe áreas clicáveis (hotspots) sobre os prints sincronizadas automaticamente com o fluxo, e fixe pins numerados de comentários categorizados.
 - **Modo Apresentação e Homologação ao Vivo:** navegação interativa pelos hotspots, alternância instantânea para o Mapa do Fluxo, controle de status por tela (*Aprovado*, *Em revisão*, *Ajuste solicitado*, *Pendente*) e geração de ata em Markdown.
 - **Exportação em PDF Vetorial:** gera documento com capa executiva, tabela de status, mapa visual do fluxo 100% vetorial (suporte a folha A3 ampla) com prints em alta definição e páginas detalhadas por tela.
-- **Persistência Local e Portabilidade:** múltiplos projetos salvos no IndexedDB do navegador, além de exportar/importar arquivos `.protoflow.json`.
+- **Persistência Local e Portabilidade:** múltiplos projetos salvos no IndexedDB do navegador, além de exportar/importar arquivos `.voxflow.json`.
 
 ## Como rodar localmente
 

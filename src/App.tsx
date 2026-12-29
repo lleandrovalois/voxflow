@@ -145,7 +145,7 @@ export default function App() {
         if (!mounted) return;
         if (stored.length > 0) {
           setProjects(stored);
-          const lastId = localStorage.getItem('protoflow_active_project');
+          const lastId = localStorage.getItem('voxflow_active_project');
           const chosen = stored.find((p) => p.id === lastId) || stored[0];
           setActiveProjectId(chosen.id);
         } else {
@@ -177,7 +177,7 @@ export default function App() {
 
   useEffect(() => {
     if (activeProjectId) {
-      localStorage.setItem('protoflow_active_project', activeProjectId);
+      localStorage.setItem('voxflow_active_project', activeProjectId);
     }
   }, [activeProjectId]);
 
@@ -396,7 +396,7 @@ export default function App() {
   if (loading || !activeProject) {
     return (
       <div className="h-screen w-screen bg-slate-950 flex items-center justify-center text-slate-400 text-sm">
-        Carregando ProtoFlow...
+        Carregando VoxFlow...
       </div>
     );
   }
@@ -424,7 +424,7 @@ export default function App() {
         }}
         onExportJson={() => {
           exportProjectToJson(activeProject);
-          showToast('Arquivo .protoflow.json exportado!');
+          showToast('Arquivo .voxflow.json exportado!');
         }}
         onExportPdf={() => setShowExportPdfModal(true)}
         onImportJson={handleImportJson}

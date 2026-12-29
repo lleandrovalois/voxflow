@@ -4,7 +4,7 @@ import {
   STATUS_CONFIG,
 } from '../types/project';
 
-const DB_NAME = 'protoflow_db';
+const DB_NAME = 'voxflow_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'projects';
 
@@ -65,7 +65,7 @@ export async function deleteProject(projectId: string): Promise<void> {
 
 export function exportProjectToJson(project: ProtoProject): void {
   const payload = {
-    format: 'protoflow-project',
+    format: 'voxflow-project',
     version: 1,
     exportedAt: new Date().toISOString(),
     project,
@@ -80,7 +80,7 @@ export function exportProjectToJson(project: ProtoProject): void {
     .replace(/(^-|-$)/g, '');
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${safeName || 'projeto'}.protoflow.json`;
+  a.download = `${safeName || 'projeto'}.voxflow.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -95,7 +95,7 @@ export function parseImportedProjectJson(rawText: string): ProtoProject {
     !Array.isArray(candidate.edges)
   ) {
     throw new Error(
-      'Arquivo inválido. Selecione um arquivo .protoflow.json exportado pelo ProtoFlow.'
+      'Arquivo inválido. Selecione um arquivo .voxflow.json exportado pelo VoxFlow.'
     );
   }
   return {

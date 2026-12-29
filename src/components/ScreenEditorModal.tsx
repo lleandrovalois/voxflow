@@ -60,7 +60,7 @@ export const ScreenEditorModal: React.FC<ScreenEditorModalProps> = ({
     screen.comments[0]?.id ?? null
   );
   const [defaultAuthor, setDefaultAuthor] = useState<string>(
-    () => localStorage.getItem('protoflow_author') || 'Revisor'
+    () => localStorage.getItem('voxflow_author') || 'Revisor'
   );
 
   // Draft hotspot while drawing
@@ -242,7 +242,7 @@ export const ScreenEditorModal: React.FC<ScreenEditorModalProps> = ({
   const updateComment = (commentId: string, patch: Partial<CommentPin>) => {
     if (patch.author !== undefined) {
       setDefaultAuthor(patch.author);
-      localStorage.setItem('protoflow_author', patch.author);
+      localStorage.setItem('voxflow_author', patch.author);
     }
     onUpdateScreen({
       ...screen,

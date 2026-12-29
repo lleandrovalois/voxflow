@@ -88,7 +88,7 @@ export const PresentationMode: React.FC<PresentationModeProps> = ({
     y: number;
   } | null>(null);
   const [pinAuthor, setPinAuthor] = useState(
-    () => localStorage.getItem('protoflow_author') || 'Stakeholder'
+    () => localStorage.getItem('voxflow_author') || 'Stakeholder'
   );
   const [pinCategory, setPinCategory] = useState<CommentCategory>('ux');
   const [pinText, setPinText] = useState('');
@@ -308,7 +308,7 @@ export const PresentationMode: React.FC<PresentationModeProps> = ({
   const submitLivePin = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pendingPinCoords || !pinText.trim()) return;
-    localStorage.setItem('protoflow_author', pinAuthor.trim() || 'Stakeholder');
+    localStorage.setItem('voxflow_author', pinAuthor.trim() || 'Stakeholder');
     onAddCommentPin(currentScreen.id, {
       id: generateId('cm'),
       x: pendingPinCoords.x,

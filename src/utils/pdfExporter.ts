@@ -482,7 +482,7 @@ function drawFooter(
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    safePdfText(`ProtoFlow  |  ${projectName}`),
+    safePdfText(`VoxFlow  |  ${projectName}`),
     margin,
     pageH - 6.5
   );
@@ -553,7 +553,7 @@ export async function exportProjectToPdf(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(165, 180, 252);
-    doc.text('PROTOFLOW  -  APRESENTAÇÃO DE HOMOLOGAÇÃO DE PROTÓTIPO', margin, 13);
+    doc.text('VOXFLOW  -  APRESENTAÇÃO DE HOMOLOGAÇÃO DE PROTÓTIPO', margin, 13);
 
     doc.setFontSize(20);
     doc.setTextColor(255, 255, 255);
@@ -1007,5 +1007,5 @@ export async function exportProjectToPdf(
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
 
-  doc.save(`${safeFileName || 'protoflow'}-homologacao.pdf`);
+  doc.save(`${safeFileName || 'voxflow'}-homologacao.pdf`);
 }

@@ -76,7 +76,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </div>
           <div className="hidden sm:flex flex-col text-left leading-none">
             <span className="text-sm font-extrabold tracking-tight text-white">
-              ProtoFlow
+              VoxFlow
             </span>
             <span className="text-[10px] font-medium text-indigo-300/80 mt-0.5">
               Homologação
@@ -258,7 +258,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             type="button"
             onClick={onExportJson}
             className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors cursor-pointer"
-            title="Exportar projeto (.protoflow.json)"
+            title="Exportar projeto (.voxflow.json)"
           >
             <Download className="h-3.5 w-3.5 text-slate-400" />
           </button>
@@ -267,7 +267,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             type="button"
             onClick={() => jsonInputRef.current?.click()}
             className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors cursor-pointer"
-            title="Importar projeto (.protoflow.json)"
+            title="Importar projeto (.voxflow.json)"
           >
             <Upload className="h-3.5 w-3.5 text-slate-400" />
           </button>
