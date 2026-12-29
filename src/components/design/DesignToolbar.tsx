@@ -9,6 +9,7 @@ import {
   ArrowRight,
   Triangle,
   Star,
+  PenTool,
   Type,
   Image as ImageIcon,
   Undo2,
@@ -49,8 +50,9 @@ const TOOLS: ToolItem[] = [
   { id: 'ellipse', label: 'Elipse', shortcut: 'O', icon: <Circle className="h-4 w-4" /> },
   { id: 'line', label: 'Linha', shortcut: 'L', icon: <Minus className="h-4 w-4 -rotate-45" /> },
   { id: 'arrow', label: 'Seta', shortcut: 'Shift+L', icon: <ArrowRight className="h-4 w-4 -rotate-45" /> },
-  { id: 'polygon', label: 'Polígono', shortcut: 'P', icon: <Triangle className="h-4 w-4" /> },
+  { id: 'polygon', label: 'Polígono', shortcut: 'Shift+P', icon: <Triangle className="h-4 w-4" /> },
   { id: 'star', label: 'Estrela', shortcut: 'S', icon: <Star className="h-4 w-4" /> },
+  { id: 'pen', label: 'Caneta (Pen Tool / Bézier)', shortcut: 'P', icon: <PenTool className="h-4 w-4" /> },
   { id: 'text', label: 'Texto', shortcut: 'T', icon: <Type className="h-4 w-4" /> },
   { id: 'image', label: 'Imagem', shortcut: 'I', icon: <ImageIcon className="h-4 w-4" /> },
 ];
@@ -77,7 +79,7 @@ export const DesignToolbar: React.FC<DesignToolbarProps> = ({
           const active = activeTool === tool.id;
           return (
             <React.Fragment key={tool.id}>
-              {(idx === 2 || idx === 3 || idx === 9) && (
+              {(idx === 2 || idx === 3 || idx === 10) && (
                 <div className="h-5 w-px bg-slate-800 mx-1" />
               )}
               <button

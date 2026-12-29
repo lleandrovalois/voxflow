@@ -20,6 +20,7 @@ import {
   Layers,
   Columns3,
   Rows3,
+  PenTool,
 } from 'lucide-react';
 import {
   DesignDocument,
@@ -63,6 +64,8 @@ function getNodeIcon(node: DesignNode) {
       return <Triangle className={`${cls} text-emerald-400`} />;
     case 'star':
       return <Star className={`${cls} text-amber-400`} />;
+    case 'vector':
+      return <PenTool className={`${cls} text-fuchsia-400`} />;
     case 'text':
       return <Type className={`${cls} text-pink-400`} />;
     case 'image':

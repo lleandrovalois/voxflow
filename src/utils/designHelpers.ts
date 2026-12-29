@@ -121,6 +121,7 @@ export function getNextNodeName(doc: DesignDocument, type: DesignNodeType): stri
     arrow: 'Seta',
     polygon: 'Polígono',
     star: 'Estrela',
+    vector: 'Vetor',
     text: 'Texto',
     image: 'Imagem',
     group: 'Grupo',
@@ -188,6 +189,12 @@ export function createDesignNode(
     base.fill = '#f59e0b';
     base.starPoints = 5;
     base.starInnerRadius = 0.42;
+  } else if (type === 'vector') {
+    base.width = 160;
+    base.height = 120;
+    base.fill = 'transparent';
+    base.stroke = '#818cf8';
+    base.strokeWidth = 2.5;
   } else if (type === 'text') {
     base.width = 220;
     base.height = 40;

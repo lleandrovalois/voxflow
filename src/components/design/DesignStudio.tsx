@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BooleanOperation,
   BoundingBox,
   DesignDocument,
   DesignNode,
@@ -7,6 +8,7 @@ import {
   DesignTool,
   FramePreset,
   SmartGuide,
+  VectorPoint,
 } from '../../types/design';
 import {
   addNodeToDoc,
@@ -36,6 +38,12 @@ import {
   runAutoLayout,
   toggleOrWrapAutoLayout,
 } from '../../utils/autoLayoutEngine';
+import {
+  applyBooleanOperation,
+  buildSvgPathFromPoints,
+  getVectorNodeSvgPath,
+  normalizeVectorPoints,
+} from '../../utils/vectorEngine';
 import { readImageFile } from '../../utils/imageHelpers';
 import { DesignToolbar } from './DesignToolbar';
 import { DesignLayersPanel } from './DesignLayersPanel';
@@ -83,7 +91,24 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [editingVectorId, setEditingVectorId] = useState<string | null>(null);
   const [smartGuides, setSmartGuides] = useState<SmartGuide[]>([]);
+
+  // Pen Tool live Bezier draft in world space
+  const [penDraft, setPenDraft] = useState<{
+    points: VectorPoint[];
+    cursor: { x: number; y: number } | null;
+    draggingHandle: boolean;
+  } | null>(null);
+
+  // Dragging a vertex or Bezier handle in Vector Edit Mode
+  const vectorDragRef = useRef<{
+    snapshot: DesignDocument;
+    nodeId: string;
+    pointIndex: number;
+    part: 'anchor' | 'handleIn' | 'handleOut';
+    moved: boolean;
+  } | null>(null);
 
   // Undo / Redo stacks
   const [past, setPast] = useState<DesignDocument[]>([]);
@@ -200,6 +225,60 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
       commitDoc(nextDoc);
     },
     [commitDoc]
+  );
+
+  const handleApplyBoolean = useCallback(
+    (op: BooleanOperation) => {
+      const { doc: nextDoc, createdId, message } = applyBooleanOperation(
+        docRef.current,
+        Array.from(selectedIds),
+        op
+      );
+      if (createdId) {
+        commitDoc(nextDoc);
+        setSelectedIds(new Set([createdId]));
+      }
+      if (message) onToast(message);
+    },
+    [commitDoc, onToast, selectedIds]
+  );
+
+  const finishPenDraft = useCallback(
+    (closed: boolean) => {
+      setPenDraft((currentDraft) => {
+        if (!currentDraft || currentDraft.points.length < 2) {
+          return null;
+        }
+        const norm = normalizeVectorPoints(currentDraft.points, closed);
+        const curDoc = docRef.current;
+        const parentFrame = findContainingFrame(curDoc, {
+          x: norm.x + norm.width / 2,
+          y: norm.y + norm.height / 2,
+        });
+        const parentAbs = parentFrame
+          ? getAbsolutePosition(curDoc, parentFrame.id)
+          : { x: 0, y: 0 };
+
+        const created = createDesignNode(curDoc, 'vector', {
+          parentId: parentFrame?.id ?? null,
+          x: Math.round(norm.x - parentAbs.x),
+          y: Math.round(norm.y - parentAbs.y),
+          width: norm.width,
+          height: norm.height,
+          fill: closed ? '#6366f1' : 'transparent',
+          stroke: '#818cf8',
+          strokeWidth: 2.5,
+          vector: norm.vector,
+        });
+
+        commitDoc(addNodeToDoc(curDoc, created));
+        setSelectedIds(new Set([created.id]));
+        setActiveTool('select');
+        onToast(closed ? 'Forma vetorial fechada criada!' : 'Traço vetorial criado!');
+        return null;
+      });
+    },
+    [commitDoc, onToast]
   );
 
   const handleUndo = useCallback(() => {
@@ -563,11 +642,29 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         return;
       }
 
-      // Escape
+      // Escape / Enter in Pen Tool or Vector Edit Mode
+      if (e.key === 'Enter' && penDraft) {
+        e.preventDefault();
+        finishPenDraft(false);
+        return;
+      }
       if (e.key === 'Escape') {
+        if (penDraft) {
+          finishPenDraft(false);
+          return;
+        }
+        if (editingVectorId) {
+          setEditingVectorId(null);
+          return;
+        }
         setActiveTool('select');
         setSelectedIds(new Set());
         setDrawDraft(null);
+        return;
+      }
+      if (e.key === 'Enter' && editingVectorId) {
+        e.preventDefault();
+        setEditingVectorId(null);
         return;
       }
 
@@ -631,7 +728,11 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         else if (key === 'o') setActiveTool('ellipse');
         else if (key === 'l' && e.shiftKey) setActiveTool('arrow');
         else if (key === 'l') setActiveTool('line');
-        else if (key === 'p') setActiveTool('polygon');
+        else if (key === 'p' && e.shiftKey) setActiveTool('polygon');
+        else if (key === 'p') {
+          setEditingVectorId(null);
+          setActiveTool('pen');
+        }
         else if (key === 's') setActiveTool('star');
         else if (key === 't') setActiveTool('text');
         else if (key === 'i') imageInputRef.current?.click();
@@ -651,11 +752,14 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
   }, [
     commitDoc,
     editingTextId,
+    editingVectorId,
+    finishPenDraft,
     fitAll,
     handleRedo,
     handleToggleAutoLayout,
     handleUndo,
     onToast,
+    penDraft,
     selectedIds,
   ]);
 
@@ -787,6 +891,9 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     if (editingTextId) {
       setEditingTextId(null);
     }
+    if (editingVectorId && activeTool === 'select') {
+      setEditingVectorId(null);
+    }
 
     // Middle click or Hand tool or Spacebar = Pan
     if (e.button === 1 || activeTool === 'hand' || spacePressed) {
@@ -803,6 +910,31 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     if (e.button !== 0) return;
 
     const worldPt = screenToWorld(e.clientX, e.clientY);
+
+    // Pen Tool: click to add point, drag to pull cubic Bezier handles, click first point to close
+    if (activeTool === 'pen') {
+      e.preventDefault();
+      if (penDraft && penDraft.points.length >= 2) {
+        const first = penDraft.points[0];
+        const distToFirst = Math.hypot(worldPt.x - first.x, worldPt.y - first.y);
+        if (distToFirst <= 10 / viewport.zoom) {
+          finishPenDraft(true);
+          return;
+        }
+      }
+      const newPt: VectorPoint = {
+        x: Math.round(worldPt.x),
+        y: Math.round(worldPt.y),
+        handleIn: null,
+        handleOut: null,
+      };
+      setPenDraft((prev) => ({
+        points: prev ? [...prev.points, newPt] : [newPt],
+        cursor: worldPt,
+        draggingHandle: true,
+      }));
+      return;
+    }
 
     // Drawing a new shape / frame / text
     if (activeTool !== 'select' && activeTool !== 'image') {
@@ -873,6 +1005,76 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
           x: panRef.current!.origX + dx,
           y: panRef.current!.origY + dy,
         }));
+        return;
+      }
+
+      // 1b. Pen Tool live cursor + Bezier handle drag
+      if (penDraft) {
+        const wp = screenToWorld(e.clientX, e.clientY);
+        setPenDraft((prev) => {
+          if (!prev) return null;
+          if (!prev.draggingHandle || prev.points.length === 0) {
+            return { ...prev, cursor: wp };
+          }
+          const pts = [...prev.points];
+          const last = pts[pts.length - 1];
+          const dx = wp.x - last.x;
+          const dy = wp.y - last.y;
+          if (Math.hypot(dx, dy) > 3 / viewport.zoom) {
+            pts[pts.length - 1] = {
+              ...last,
+              handleOut: { x: wp.x, y: wp.y },
+              handleIn: { x: last.x - dx, y: last.y - dy },
+            };
+          }
+          return { ...prev, points: pts, cursor: wp };
+        });
+        return;
+      }
+
+      // 1c. Vector Edit Mode vertex / handle drag
+      if (vectorDragRef.current) {
+        const vd = vectorDragRef.current;
+        const wp = screenToWorld(e.clientX, e.clientY);
+        const node = vd.snapshot.nodes[vd.nodeId];
+        if (!node || !node.vector) return;
+        const abs = getAbsolutePosition(vd.snapshot, vd.nodeId);
+        const v = node.vector;
+        const sx = (v.origWidth ?? node.width) / Math.max(1, node.width);
+        const sy = (v.origHeight ?? node.height) / Math.max(1, node.height);
+        const lx = (wp.x - abs.x) * sx;
+        const ly = (wp.y - abs.y) * sy;
+
+        const nextPoints = v.points.map((pt, idx) => {
+          if (idx !== vd.pointIndex) return pt;
+          if (vd.part === 'anchor') {
+            const dx = lx - pt.x;
+            const dy = ly - pt.y;
+            return {
+              x: lx,
+              y: ly,
+              handleIn: pt.handleIn
+                ? { x: pt.handleIn.x + dx, y: pt.handleIn.y + dy }
+                : null,
+              handleOut: pt.handleOut
+                ? { x: pt.handleOut.x + dx, y: pt.handleOut.y + dy }
+                : null,
+            };
+          }
+          if (vd.part === 'handleIn') {
+            return { ...pt, handleIn: { x: lx, y: ly } };
+          }
+          return { ...pt, handleOut: { x: lx, y: ly } };
+        });
+
+        vd.moved = true;
+        onChangeDoc(
+          updateNodesInDoc(vd.snapshot, {
+            [vd.nodeId]: {
+              vector: { ...v, points: nextPoints },
+            },
+          })
+        );
         return;
       }
 
@@ -1080,6 +1282,21 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
     const onPointerUp = () => {
       panRef.current = null;
 
+      if (penDraft?.draggingHandle) {
+        setPenDraft((prev) =>
+          prev ? { ...prev, draggingHandle: false } : null
+        );
+      }
+
+      if (vectorDragRef.current) {
+        const vd = vectorDragRef.current;
+        vectorDragRef.current = null;
+        if (vd.moved) {
+          setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), vd.snapshot]);
+          setFuture([]);
+        }
+      }
+
       if (moveRef.current) {
         const m = moveRef.current;
         moveRef.current = null;
@@ -1211,7 +1428,7 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [commitDoc, drawDraft, marquee, onChangeDoc, screenToWorld, viewport]);
+  }, [commitDoc, drawDraft, marquee, onChangeDoc, penDraft, screenToWorld, viewport]);
 
   const selectionBounds = useMemo(
     () => getSelectionBounds(doc, selectedIds),
@@ -1397,6 +1614,61 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
             strokeWidth={node.strokeWidth}
             strokeDasharray={dash}
           />
+        </svg>
+      );
+    }
+
+    // Vector (Pen Tool & Boolean Results)
+    if (node.type === 'vector') {
+      const { d, viewBoxW, viewBoxH, fillRule } = getVectorNodeSvgPath(node);
+      const dash =
+        node.strokeStyle === 'dashed'
+          ? '8 5'
+          : node.strokeStyle === 'dotted'
+          ? '2 4'
+          : undefined;
+      return (
+        <svg
+          key={nodeId}
+          {...pointerProps}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            if (
+              !node.locked &&
+              node.vector &&
+              node.vector.points.length > 0 &&
+              !node.vector.svgPath
+            ) {
+              setEditingVectorId(nodeId);
+            }
+          }}
+          style={{
+            ...commonStyle,
+            overflow: 'visible',
+            filter: node.shadow?.enabled
+              ? `drop-shadow(${node.shadow.x}px ${node.shadow.y}px ${node.shadow.blur}px ${node.shadow.color})`
+              : undefined,
+          }}
+          viewBox={`0 0 ${viewBoxW} ${viewBoxH}`}
+          preserveAspectRatio="none"
+        >
+          {d && (
+            <path
+              d={d}
+              fill={node.fill === 'transparent' ? 'none' : node.fill}
+              fillRule={fillRule}
+              stroke={
+                node.stroke === 'transparent' || node.strokeWidth === 0
+                  ? 'none'
+                  : node.stroke
+              }
+              strokeWidth={node.strokeWidth}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray={dash}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
         </svg>
       );
     }
@@ -1687,6 +1959,221 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
           {/* Scene Graph */}
           {doc.rootIds.map((rid) => renderNodeElement(rid))}
 
+          {/* Pen Tool Live Bezier Preview */}
+          {penDraft && penDraft.points.length > 0 && (() => {
+            const pts = penDraft.points;
+            const d = buildSvgPathFromPoints(pts, false);
+            const last = pts[pts.length - 1];
+            const previewSeg =
+              penDraft.cursor && !penDraft.draggingHandle
+                ? last.handleOut
+                  ? `M ${last.x} ${last.y} C ${last.handleOut.x} ${last.handleOut.y} ${penDraft.cursor.x} ${penDraft.cursor.y} ${penDraft.cursor.x} ${penDraft.cursor.y}`
+                  : `M ${last.x} ${last.y} L ${penDraft.cursor.x} ${penDraft.cursor.y}`
+                : '';
+            return (
+              <svg
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  overflow: 'visible',
+                  pointerEvents: 'none',
+                  zIndex: 1005,
+                }}
+              >
+                {d && (
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="#818cf8"
+                    strokeWidth={2 / viewport.zoom}
+                  />
+                )}
+                {previewSeg && (
+                  <path
+                    d={previewSeg}
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeWidth={1.5 / viewport.zoom}
+                    strokeDasharray={`${5 / viewport.zoom} ${4 / viewport.zoom}`}
+                  />
+                )}
+                {pts.map((pt, idx) => (
+                  <g key={idx}>
+                    {pt.handleIn && (
+                      <>
+                        <line
+                          x1={pt.x}
+                          y1={pt.y}
+                          x2={pt.handleIn.x}
+                          y2={pt.handleIn.y}
+                          stroke="#38bdf8"
+                          strokeWidth={1 / viewport.zoom}
+                        />
+                        <circle
+                          cx={pt.handleIn.x}
+                          cy={pt.handleIn.y}
+                          r={3.5 / viewport.zoom}
+                          fill="#ffffff"
+                          stroke="#38bdf8"
+                          strokeWidth={1.5 / viewport.zoom}
+                        />
+                      </>
+                    )}
+                    {pt.handleOut && (
+                      <>
+                        <line
+                          x1={pt.x}
+                          y1={pt.y}
+                          x2={pt.handleOut.x}
+                          y2={pt.handleOut.y}
+                          stroke="#38bdf8"
+                          strokeWidth={1 / viewport.zoom}
+                        />
+                        <circle
+                          cx={pt.handleOut.x}
+                          cy={pt.handleOut.y}
+                          r={3.5 / viewport.zoom}
+                          fill="#ffffff"
+                          stroke="#38bdf8"
+                          strokeWidth={1.5 / viewport.zoom}
+                        />
+                      </>
+                    )}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={(idx === 0 ? 5.5 : 4.5) / viewport.zoom}
+                      fill={idx === 0 ? '#ec4899' : '#ffffff'}
+                      stroke="#6366f1"
+                      strokeWidth={1.5 / viewport.zoom}
+                    />
+                  </g>
+                ))}
+              </svg>
+            );
+          })()}
+
+          {/* Vector Edit Mode (Draggable Anchor Points & Bezier Handles) */}
+          {editingVectorId && doc.nodes[editingVectorId]?.vector && (() => {
+            const vNode = doc.nodes[editingVectorId];
+            const v = vNode.vector!;
+            const abs = getAbsolutePosition(doc, editingVectorId);
+            const sx = vNode.width / Math.max(1, v.origWidth ?? vNode.width);
+            const sy = vNode.height / Math.max(1, v.origHeight ?? vNode.height);
+            return (
+              <svg
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  overflow: 'visible',
+                  zIndex: 1006,
+                }}
+              >
+                {v.points.map((pt, idx) => {
+                  const ax = abs.x + pt.x * sx;
+                  const ay = abs.y + pt.y * sy;
+                  const hIn = pt.handleIn
+                    ? { x: abs.x + pt.handleIn.x * sx, y: abs.y + pt.handleIn.y * sy }
+                    : null;
+                  const hOut = pt.handleOut
+                    ? { x: abs.x + pt.handleOut.x * sx, y: abs.y + pt.handleOut.y * sy }
+                    : null;
+                  return (
+                    <g key={idx}>
+                      {hIn && (
+                        <>
+                          <line
+                            x1={ax}
+                            y1={ay}
+                            x2={hIn.x}
+                            y2={hIn.y}
+                            stroke="#e879f9"
+                            strokeWidth={1.2 / viewport.zoom}
+                            style={{ pointerEvents: 'none' }}
+                          />
+                          <circle
+                            cx={hIn.x}
+                            cy={hIn.y}
+                            r={4.5 / viewport.zoom}
+                            fill="#ffffff"
+                            stroke="#e879f9"
+                            strokeWidth={1.5 / viewport.zoom}
+                            style={{ cursor: 'grab' }}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              vectorDragRef.current = {
+                                snapshot: docRef.current,
+                                nodeId: editingVectorId,
+                                pointIndex: idx,
+                                part: 'handleIn',
+                                moved: false,
+                              };
+                            }}
+                          />
+                        </>
+                      )}
+                      {hOut && (
+                        <>
+                          <line
+                            x1={ax}
+                            y1={ay}
+                            x2={hOut.x}
+                            y2={hOut.y}
+                            stroke="#e879f9"
+                            strokeWidth={1.2 / viewport.zoom}
+                            style={{ pointerEvents: 'none' }}
+                          />
+                          <circle
+                            cx={hOut.x}
+                            cy={hOut.y}
+                            r={4.5 / viewport.zoom}
+                            fill="#ffffff"
+                            stroke="#e879f9"
+                            strokeWidth={1.5 / viewport.zoom}
+                            style={{ cursor: 'grab' }}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              vectorDragRef.current = {
+                                snapshot: docRef.current,
+                                nodeId: editingVectorId,
+                                pointIndex: idx,
+                                part: 'handleOut',
+                                moved: false,
+                              };
+                            }}
+                          />
+                        </>
+                      )}
+                      <rect
+                        x={ax - 4.5 / viewport.zoom}
+                        y={ay - 4.5 / viewport.zoom}
+                        width={9 / viewport.zoom}
+                        height={9 / viewport.zoom}
+                        rx={1.5 / viewport.zoom}
+                        fill="#ffffff"
+                        stroke="#c026d3"
+                        strokeWidth={1.8 / viewport.zoom}
+                        style={{ cursor: 'move' }}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          vectorDragRef.current = {
+                            snapshot: docRef.current,
+                            nodeId: editingVectorId,
+                            pointIndex: idx,
+                            part: 'anchor',
+                            moved: false,
+                          };
+                        }}
+                      />
+                    </g>
+                  );
+                })}
+              </svg>
+            );
+          })()}
+
           {/* Live Draw Draft */}
           {drawDraft && (
             <div
@@ -1738,7 +2225,7 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
           )}
 
           {/* Selection Bounding Box + 8 Resize Handles + Rotate Handle */}
-          {selectionBounds && !editingTextId && (
+          {selectionBounds && !editingTextId && !editingVectorId && (
             <>
               <div
                 style={{
@@ -1898,6 +2385,30 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
           </div>
         )}
 
+        {/* Top Floating Banner for Pen Tool or Vector Edit Mode */}
+        {(activeTool === 'pen' || editingVectorId) && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 rounded-xl border border-fuchsia-500/40 bg-slate-900/95 backdrop-blur-md px-3.5 py-1.5 text-xs text-slate-200 shadow-xl">
+            <span className="font-semibold text-fuchsia-300">
+              {editingVectorId ? 'Edição Vetorial' : 'Caneta (Pen Tool)'}
+            </span>
+            <span className="text-slate-400 hidden sm:inline">
+              {editingVectorId
+                ? 'Arraste pontos e alças Bézier'
+                : 'Clique para ponto, arraste para curva Bézier · Clique no ponto rosa para fechar'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (editingVectorId) setEditingVectorId(null);
+                else finishPenDraft(false);
+              }}
+              className="rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+            >
+              Concluir
+            </button>
+          </div>
+        )}
+
         {/* Bottom Floating Figma Toolbar */}
         <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 z-30">
           <DesignToolbar
@@ -1955,6 +2466,8 @@ export const DesignStudio: React.FC<DesignStudioProps> = ({
         }}
         onToggleAutoLayout={handleToggleAutoLayout}
         onResizeNodeWithConstraints={handleResizeNodeWithConstraints}
+        onApplyBoolean={handleApplyBoolean}
+        onEnterVectorEdit={(nodeId) => setEditingVectorId(nodeId)}
         onDuplicate={() => {
           const { doc: nextDoc, newIds } = duplicateNodesInDoc(
             doc,

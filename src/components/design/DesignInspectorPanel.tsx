@@ -24,11 +24,14 @@ import {
   Plus,
   Minus,
   Pin,
+  Combine,
+  PenTool,
 } from 'lucide-react';
 import {
   AutoLayoutAlign,
   AutoLayoutConfig,
   AutoLayoutCrossAlign,
+  BooleanOperation,
   ConstraintsConfig,
   DEFAULT_SWATCHES,
   DesignDocument,
@@ -43,6 +46,7 @@ import {
   isAutoLayoutFrame,
   isControlledByAutoLayout,
 } from '../../utils/autoLayoutEngine';
+import { canApplyBoolean } from '../../utils/vectorEngine';
 
 interface DesignInspectorPanelProps {
   doc: DesignDocument;
@@ -56,6 +60,8 @@ interface DesignInspectorPanelProps {
   onUngroup: () => void;
   onToggleAutoLayout: () => void;
   onResizeNodeWithConstraints: (nodeId: string, width: number, height: number) => void;
+  onApplyBoolean: (op: BooleanOperation) => void;
+  onEnterVectorEdit: (nodeId: string) => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onCreateFramePreset: (preset: FramePreset) => void;
@@ -101,6 +107,8 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
   onUngroup,
   onToggleAutoLayout,
   onResizeNodeWithConstraints,
+  onApplyBoolean,
+  onEnterVectorEdit,
   onDuplicate,
   onDelete,
   onCreateFramePreset,
@@ -180,6 +188,7 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
               ['V / H', 'Selecionar / Mover canvas'],
               ['F / R / O', 'Frame / Retângulo / Elipse'],
               ['L / Shift+L', 'Linha / Seta'],
+              ['P', 'Pen Tool (Caneta Bézier)'],
               ['T / I', 'Texto / Imagem'],
               ['Ctrl+D', 'Duplicar seleção'],
               ['Ctrl+G', 'Agrupar / Desagrupar'],
@@ -211,6 +220,7 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
   const parentHasAL = isAutoLayoutFrame(parentNode);
   const controlledByAL = single ? isControlledByAutoLayout(doc, single.id) : false;
   const showConstraints = Boolean(single && parentNode?.type === 'frame' && !controlledByAL);
+  const showBooleans = canApplyBoolean(doc, selectedIds);
 
   const updateAutoLayout = (patch: Partial<AutoLayoutConfig>) => {
     if (!single || !single.autoLayout) return;
@@ -351,6 +361,77 @@ export const DesignInspectorPanel: React.FC<DesignInspectorPanelProps> = ({
             </div>
           )}
         </div>
+
+        {/* Boolean Operations (when 2+ shapes selected) */}
+        {showBooleans && (
+          <div className="space-y-2 border-t border-slate-800/80 pt-3">
+            <div className="flex items-center gap-1.5">
+              <Combine className="h-3.5 w-3.5 text-fuchsia-400" />
+              <p className="text-[11px] font-semibold text-slate-300">
+                Operações Booleanas
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  ['union', 'Unir'],
+                  ['subtract', 'Subtrair'],
+                  ['intersect', 'Interseção'],
+                  ['exclude', 'Excluir'],
+                ] as [BooleanOperation, string][]
+              ).map(([op, label]) => (
+                <button
+                  key={op}
+                  type="button"
+                  onClick={() => onApplyBoolean(op)}
+                  className="rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 hover:bg-fuchsia-500/25 py-1.5 text-[11px] font-semibold text-fuchsia-200 transition-colors cursor-pointer"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Vector Path Controls */}
+        {single?.type === 'vector' && single.vector && (
+          <div className="space-y-2 border-t border-slate-800/80 pt-3">
+            <div className="flex items-center gap-1.5">
+              <PenTool className="h-3.5 w-3.5 text-fuchsia-400" />
+              <p className="text-[11px] font-semibold text-slate-300">Vetor</p>
+            </div>
+            {single.vector.points.length > 0 && !single.vector.svgPath && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onEnterVectorEdit(single.id)}
+                  className="w-full rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 py-1.5 text-xs font-semibold text-fuchsia-200 transition-colors cursor-pointer"
+                >
+                  Editar Pontos / Curvas
+                </button>
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="text-[11px] text-slate-300">
+                    Caminho fechado
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(single.vector.closed)}
+                    onChange={(e) =>
+                      patchSelected({
+                        vector: { ...single.vector!, closed: e.target.checked },
+                        fill:
+                          e.target.checked && single.fill === 'transparent'
+                            ? '#6366f1'
+                            : single.fill,
+                      })
+                    }
+                    className="accent-fuchsia-500 cursor-pointer"
+                  />
+                </label>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Position & Size */}
         {single && (

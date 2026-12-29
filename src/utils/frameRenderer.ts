@@ -1,5 +1,6 @@
 import { DesignDocument, DesignNode } from '../types/design';
 import { getPolygonPoints, getStarPoints } from './designHelpers';
+import { getVectorNodeSvgPath } from './vectorEngine';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -226,6 +227,30 @@ function renderNode(
         ctx.stroke();
         ctx.setLineDash([]);
       }
+    }
+  } else if (node.type === 'vector') {
+    const { d, viewBoxW, viewBoxH, fillRule } = getVectorNodeSvgPath(node);
+    if (d) {
+      ctx.save();
+      const sx = node.width / Math.max(1, viewBoxW);
+      const sy = node.height / Math.max(1, viewBoxH);
+      ctx.scale(sx, sy);
+      const p2d = new Path2D(d);
+      if (hasFill) {
+        ctx.fillStyle = node.fill;
+        ctx.fill(p2d, fillRule);
+      }
+      if (hasStroke) {
+        ctx.shadowColor = 'transparent';
+        ctx.strokeStyle = node.stroke;
+        ctx.lineWidth = node.strokeWidth / Math.max(0.01, (sx + sy) / 2);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        applyStrokeStyle(ctx, node);
+        ctx.stroke(p2d);
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
     }
   } else if (node.type === 'line' || node.type === 'arrow') {
     const strokeColor =

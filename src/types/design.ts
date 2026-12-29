@@ -6,6 +6,7 @@ export type DesignNodeType =
   | 'arrow'
   | 'polygon'
   | 'star'
+  | 'vector'
   | 'text'
   | 'image'
   | 'group';
@@ -20,8 +21,28 @@ export type DesignTool =
   | 'arrow'
   | 'polygon'
   | 'star'
+  | 'pen'
   | 'text'
   | 'image';
+
+export type BooleanOperation = 'union' | 'subtract' | 'intersect' | 'exclude';
+
+export interface VectorPoint {
+  x: number;
+  y: number;
+  handleIn?: { x: number; y: number } | null;
+  handleOut?: { x: number; y: number } | null;
+}
+
+export interface VectorPathData {
+  points: VectorPoint[];
+  closed: boolean;
+  /** Optional multi-contour SVG path (e.g. boolean result) in origWidth x origHeight space */
+  svgPath?: string;
+  origWidth?: number;
+  origHeight?: number;
+  fillRule?: 'nonzero' | 'evenodd';
+}
 
 export type AutoLayoutDirection = 'horizontal' | 'vertical';
 export type SizingMode = 'fixed' | 'hug' | 'fill';
@@ -98,6 +119,9 @@ export interface DesignNode {
   sides?: number;
   starPoints?: number;
   starInnerRadius?: number;
+  /** Vector / Pen Tool / Boolean path data */
+  vector?: VectorPathData;
+  booleanOp?: BooleanOperation;
 
   /** Text-specific */
   text?: string;
